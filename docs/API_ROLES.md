@@ -1,0 +1,234 @@
+# API contract: role-wise access (students, examiners, evaluators)
+
+_Version 1, 2026-10-22, status **draft for the frontend team**. Endpoints marked ⏳ are not built yet;
+the shapes below are what will ship. The build plan is in [ROLE_ACCESS_PLAN.md](ROLE_ACCESS_PLAN.md)._
+
+## Conventions
+
+- **Base URL:** `REACT_APP_API_URL` (today `https://internship-portal-bmfy.onrender.com/api`).
+- **Auth:** `Authorization: Bearer <token>` from `POST /auth/login`. (Before go-live this moves to an
+  httpOnly cookie; the change will be announced in this file.)
+- **Every JSON response** has `success: true|false`. Errors carry a human-readable `message` (safe to
+  show the user) and, for cases the UI must branch on, a machine-readable `code`.
+- **Cold starts:** the free-tier server can take 30–60 s to answer the first request after idling.
+  Use a timeout of at least 60 s.
+- **Never send another person's id to a `/me` endpoint.** The server works out whose data it is from
+  the signed-in account. Ids that do appear in a URL (a group id, a student UID) are checked against
+  what the caller is allowed to see.
+
+### Roles
+
+| `role` | Who | Lands on |
+|---|---|---|
+| `admin`, `staff` | office | existing office pages (unchanged) |
+| `student` | a final-year student, username = UID | student home |
+| `internal_examiner` | SPIT faculty, username = email | evaluator home |
+| `external_evaluator` | industry evaluator, username = email | evaluator home |
+
+Students and evaluators can call **only** `/auth/*` and `/me/*`. Every other endpoint answers
+`403` for them.
+
+### Status codes
+
+| Status | `code` | Meaning | What the UI should do |
+|---|---|---|---|
+| 400 | `VALIDATION_FAILED` | Input rejected; `message` says what to fix | Show the message next to the form |
+| 401 | (none) | Not signed in, token expired, or session ended (logout, disabled, password changed) | Go to sign-in, then come back to this page |
+| 403 | `FORBIDDEN` | This role may never do this | Show the message; hide the control |
+| 403 | `PASSWORD_CHANGE_REQUIRED` | First sign-in: the temporary password must be changed first | Go to the change-password screen |
+| 403 | `RESULTS_NOT_PUBLISHED` | Marks aren't released to students yet | Show "results not published yet" |
+| 403 | `COMPONENT_NOT_ALLOWED` | An evaluator tried to set marks that aren't theirs | Bug in the UI; only send the caller's `components` |
+| 404 | `NOT_FOUND` | Doesn't exist **or isn't yours** (deliberately the same answer) | Show "not found" |
+| 404 | `NO_RECORD_THIS_YEAR` | The account has no student/evaluator record in the selected year | Explain, and suggest contacting the office |
+| 423 | (existing `locked: true`) | The year or that marks component is locked; non-admins can't change it | Show the message; make the form read-only |
+| 429 | (none) | Too many attempts | Show the message (it says how long to wait) |
+| 5xx | (none) | Server problem; message is generic | "Something went wrong, try again" |
+
+---
+
+## 1. Authentication (all roles)
+
+### `GET /auth/config`
+Academic years offered at sign-in. → `{ data: { years: ["2025","2026"] } }`
+
+### `POST /auth/login`
+```json
+{ "username": "2022300001", "password": "…", "year": "2026" }
+```
+→ 200
+```json
+{ "success": true, "data": {
+  "token": "…", "username": "2022300001", "role": "student",
+  "year": "2026", "allowedYears": ["2026"], "mustChangePassword": true } }
+```
+- 401 wrong username or password (same message either way) · 403 disabled account or year not
+  allowed · 429 too many attempts.
+- If `mustChangePassword` is `true`, send the user straight to change-password. Until they do,
+  every call except `/auth/change-password`, `/auth/logout` and `GET /me` returns
+  `403 PASSWORD_CHANGE_REQUIRED`. ⏳
+
+### `POST /auth/change-password`
+```json
+{ "currentPassword": "…", "newPassword": "…" }
+```
+→ 200. **This signs the user out everywhere** (the current token stops working too), so send them to
+sign in again with the new password. Rules: 12–128 characters, must not contain the username.
+400 with a message if the current password is wrong or the new one breaks a rule.
+
+### `POST /auth/logout`
+→ 200. Ends every session of this account.
+
+### `POST /auth/forgot-password` ⏳
+```json
+{ "username": "2022300001" }
+```
+→ **always** 200 with the same message, whether or not the account exists ("If an account with an
+email exists, we have sent a reset link"). The email links to
+`<frontend>/reset-password?token=<token>`. Rate-limited.
+
+### `POST /auth/reset-password` ⏳
+```json
+{ "token": "<from the link>", "newPassword": "…" }
+```
+→ 200, then sign in. 400 `VALIDATION_FAILED` for an expired, used or unknown token (links last
+30 minutes and work once) or a weak password.
+
+---
+
+## 2. Me (any signed-in role)
+
+### `GET /me` ⏳
+```json
+{ "success": true, "data": {
+  "username": "2022300001", "role": "student", "name": "Asha Patil", "email": "asha@…",
+  "year": "2026", "mustChangePassword": false,
+  "record": { "found": true } } }
+```
+`record.found: false` means the account has no student or evaluator record in this year. Show a
+"no record for this year" state, not an error.
+
+---
+
+## 3. Student (`role: student`)
+
+### `GET /me/internship` ⏳
+```json
+{ "success": true, "data": {
+  "student": {
+    "uid": "2022300001", "name": "Asha Patil", "email": "…", "phone": "…", "branch": "COMPS",
+    "companyName": "…", "internshipTitle": "…", "internshipType": "Off-Campus",
+    "companyLocation": "…", "documentLink": "…", "startDate": null, "endDate": null },
+  "group": { "name": "Group 7" },
+  "examiners": {
+    "internal": { "name": "Prof. …", "email": "…" },
+    "external": { "name": "…", "email": "…" } },
+  "editableFields": ["phone", "documentLink", "companyLocation", "internshipTitle"],
+  "locked": false } }
+```
+- `group` and either examiner may be `null` (not assigned yet).
+- Marks are **not** included here; see `/me/results`.
+- `locked: true` → the year is locked; render read-only.
+- 404 `NO_RECORD_THIS_YEAR`.
+
+### `PATCH /me/internship` ⏳
+Send only the fields being changed, from `editableFields`:
+```json
+{ "phone": "9876543210", "documentLink": "https://drive.google.com/…" }
+```
+→ 200 with the updated `student` object. Any other field is ignored. 400 for invalid values
+(`documentLink` must be an `https://` URL; text fields up to 200 characters). 423 if locked.
+
+### `GET /me/weekly-reports` ⏳
+```json
+{ "success": true, "data": {
+  "totalWeeks": 8,
+  "weeks": [ { "week": 1, "text": "Set up the data pipeline…" }, { "week": 2, "text": "" } ],
+  "locked": false } }
+```
+
+### `PUT /me/weekly-reports/:week` ⏳
+`:week` is 1…`totalWeeks`.
+```json
+{ "text": "This week I…" }
+```
+→ 200 with the saved week. Plain text, up to 2,000 characters; can be edited until the office locks
+the weekly-reports component (then 423). 400 for an out-of-range week or text that is too long.
+
+### `GET /me/results` ⏳
+403 `RESULTS_NOT_PUBLISHED` until the office publishes results. Then:
+```json
+{ "success": true, "data": {
+  "publishedAt": "2026-05-30T10:00:00.000Z",
+  "components": [
+    { "key": "meeting_attended", "label": "Meeting attendance", "score": 1, "max": 1, "weight": 10 },
+    { "key": "external_marks", "label": "Industry evaluator marks", "score": 82, "max": 100, "weight": 30 } ],
+  "finalScore": 78.4 } }
+```
+`finalScore` (out of 100) is computed by the server; don't recompute it in the browser.
+
+---
+
+## 4. Evaluators (`internal_examiner`, `external_evaluator`)
+
+### `GET /me/groups` ⏳
+```json
+{ "success": true, "data": {
+  "components": ["external_marks", "external_viva_marks"],
+  "groups": [ {
+    "_id": "…", "name": "Group 7",
+    "students": [ {
+      "uid": "2022300001", "name": "Asha Patil", "branch": "COMPS", "email": "…",
+      "companyName": "…", "internshipTitle": "…",
+      "marks": { "external_marks": 82, "external_viva_marks": null } } ] } ],
+  "locks": { "external_marks": false, "external_viva_marks": true } } }
+```
+- `components`: the only marks this evaluator may enter. External evaluators get `external_marks`
+  (0–100) and `external_viva_marks` (0–40); internal examiners get `internal_viva_marks` (0–40).
+- `marks` holds only those components; `null` = not entered yet.
+- `locks[component]: true` → render that column read-only.
+
+### `GET /me/groups/:groupId/roster` ⏳
+Downloads the group's Excel roster (`.xlsx`), the same file evaluators receive by email.
+404 if the group isn't theirs.
+
+### `PUT /me/students/:uid/marks` ⏳
+Only the caller's `components`; blank or missing means "leave unchanged".
+```json
+{ "external_marks": 82, "external_viva_marks": 31.5 }
+```
+→ 200 `{ "data": { "uid": "…", "marks": { … } } }`.
+- 404 `NOT_FOUND` if the student isn't in one of the caller's groups.
+- 403 `COMPONENT_NOT_ALLOWED` for a component that isn't theirs.
+- 400 `VALIDATION_FAILED` for an out-of-range value (the whole update is rejected).
+- 423 if that component or the year is locked. Evaluators have no override.
+
+---
+
+## 5. Office additions (`admin` unless stated)
+
+### `POST /users/provision` ⏳
+```json
+{ "kind": "students" }
+```
+`kind`: `students` | `internal` | `external`. Creates accounts for everyone in the selected year
+who doesn't have one yet.
+```json
+{ "success": true, "data": {
+  "created": 405, "alreadyHad": 3,
+  "problems": [ { "name": "…", "reason": "No UID in the record" } ],
+  "credentialsCsv": "username,temporaryPassword,name,email\n…" } }
+```
+**`credentialsCsv` is returned once and never stored.** Offer it as a download immediately; it
+can't be fetched again. Re-running is safe: it only adds people without an account. Each new
+account must change its password at first sign-in.
+
+### `GET /users?role=student&search=&page=1` ⏳ (extended)
+The existing list, now filterable by `role` and paginated (`page`, 50 per page). Office accounts are
+unchanged.
+
+### `POST /year-settings/publish-results` ⏳
+```json
+{ "published": true }
+```
+Releases (or withdraws) marks and final scores to students for the selected year. Audited.
+Independent of the year lock.
