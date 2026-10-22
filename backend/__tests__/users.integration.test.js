@@ -162,3 +162,28 @@ describe('reset password', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('self-service accounts are kept apart from office accounts', () => {
+  it('cannot create a student or evaluator through the office form (they come from provisioning)', async () => {
+    for (const role of ['student', 'internal_examiner', 'external_evaluator']) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await as(admin).post('/api/users').send({ username: `x-${role}`, password: 'long enough passphrase', role });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('cannot turn an office account into a self-service one', async () => {
+    const res = await as(admin).patch(`/api/users/${staff._id}`).send({ role: 'student' });
+    expect(res.status).toBe(400);
+  });
+
+  it('cannot promote a student account to staff or admin (escalation)', async () => {
+    const pupil = await User.create({ username: '2022300001', passwordHash: 'x', role: 'student' });
+    for (const role of ['staff', 'admin']) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await as(admin).patch(`/api/users/${pupil._id}`).send({ role });
+      expect(res.status).toBe(400);
+    }
+    expect((await User.findById(pupil._id).lean()).role).toBe('student');
+  });
+});

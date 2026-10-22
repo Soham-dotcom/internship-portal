@@ -2,7 +2,10 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const { parseYears } = require('../config/years');
 const { getSharedDb } = require('../db/connection');
-const { getUserModel } = require('../models/User');
+const {
+  getUserModel, ROLES, OFFICE_ROLES, SELF_SERVICE_ROLES,
+} = require('../models/User');
+const { recordAudit } = require('./audit');
 
 const SESSION_ENDED = 'Your session has ended. Please sign in again.';
 
@@ -59,10 +62,16 @@ const createAuthRequired = ({ findUser = defaultFindUser } = {}) => async (req, 
     return res.status(401).json({ success: false, message: SESSION_ENDED });
   }
 
+  // Fail closed on a role this code doesn't know. (It used to map every non-admin
+  // role to staff, which would have handed any new role full office access.)
+  if (!ROLES.includes(user.role)) {
+    return res.status(401).json({ success: false, message: SESSION_ENDED });
+  }
+
   req.user = {
     id: String(user._id),
     username: user.username,
-    role: user.role === 'admin' ? 'admin' : 'staff',
+    role: user.role,
     year: payload.year,
     allowedYears: Array.isArray(user.allowedYears) ? user.allowedYears.map(String) : [],
   };
@@ -88,11 +97,39 @@ const requireRole = (...roles) => (req, res, next) => {
   if (!roles.includes(req.user.role)) {
     return res.status(403).json({
       success: false,
+      code: 'FORBIDDEN',
       message: 'You do not have permission to perform this action. Please contact an administrator.',
     });
   }
 
   return next();
+};
+
+const isSelfServicePath = (path) => path === '/me' || path.startsWith('/me/');
+
+/**
+ * Default-deny gate for students and evaluators. Mounted once at /api, after
+ * authentication and before every router: office roles pass through, self-service
+ * roles may reach /api/me and nothing else. A router added later is therefore
+ * closed to them unless someone deliberately puts it under /me.
+ *
+ * The /me test is case-sensitive while Express routing is not, so "/ME/..." is
+ * refused here rather than let through: it fails closed.
+ */
+const restrictSelfService = (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({ success: false, message: 'Authentication required' });
+  }
+  if (OFFICE_ROLES.includes(req.user.role)) return next();
+  if (SELF_SERVICE_ROLES.includes(req.user.role) && isSelfServicePath(req.path)) return next();
+
+  // A student or evaluator probing office routes is worth knowing about.
+  recordAudit(req, res, 'access.refused');
+  return res.status(403).json({
+    success: false,
+    code: 'FORBIDDEN',
+    message: 'You do not have permission to open this page.',
+  });
 };
 
 /**
@@ -133,4 +170,5 @@ module.exports = {
   authRequired,
   requireRole,
   requireYearAccess,
+  restrictSelfService,
 };

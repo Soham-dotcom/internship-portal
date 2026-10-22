@@ -1,21 +1,26 @@
 const mongoose = require('mongoose');
 
-const ROLES = ['admin', 'staff'];
+// Office roles run the portal. Self-service roles (students and evaluators) only
+// ever reach their own data, through /api/me; see routes/index.js.
+const OFFICE_ROLES = ['admin', 'staff'];
+const EVALUATOR_ROLES = ['internal_examiner', 'external_evaluator'];
+const SELF_SERVICE_ROLES = ['student', ...EVALUATOR_ROLES];
+const ROLES = [...OFFICE_ROLES, ...SELF_SERVICE_ROLES];
 
 const userSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true, trim: true },
   passwordHash: { type: String, required: true },
 
   /**
-   * Two roles only, deliberately.
-   *
    *   admin — everything, including destructive bulk operations, evaluation weights
    *           and mail sender credentials.
-   *   staff — all day-to-day work: imports, records, groups, mentor allocation,
-   *           mail sending, evaluation imports, analytics, exports.
+   *   staff — all day-to-day office work: imports, records, groups, mentor
+   *           allocation, mail sending, evaluation imports, analytics, exports.
+   *   student / internal_examiner / external_evaluator — self-service only: their
+   *           own record or their own groups, never any office route.
    *
-   * The default is the LESS privileged role so that any account created without an
-   * explicit role fails closed rather than open.
+   * The default is the less privileged OFFICE role. Self-service accounts are only
+   * ever created by provisioning, which always sets the role explicitly.
    */
   role: { type: String, enum: ROLES, default: 'staff', required: true },
 
@@ -59,6 +64,9 @@ const getUserModel = (conn) => conn.models.User || conn.model('User', userSchema
 
 module.exports = {
   ROLES,
+  OFFICE_ROLES,
+  EVALUATOR_ROLES,
+  SELF_SERVICE_ROLES,
   userSchema,
   getUserModel,
 };

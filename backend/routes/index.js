@@ -1,0 +1,44 @@
+/**
+ * Everything under /api that needs a signed-in user, in one place, so the
+ * production server and the tests mount exactly the same chain.
+ *
+ * Order matters:
+ *   authRequired         who is calling (token + a fresh read of the account)
+ *   requireYearAccess    may they open this academic year?
+ *   restrictSelfService  students and evaluators: /api/me only (default deny)
+ *   enforceYearLock      a locked year is read-only (admins override with a reason)
+ *   routers
+ *
+ * The gate runs before the lock check so a refused student never costs a database read.
+ */
+const { requireYearAccess, restrictSelfService } = require('../middleware/auth');
+const { enforceYearLock } = require('../middleware/locks');
+
+const OFFICE_ROUTERS = [
+  { path: '/internships', router: require('./internships') },
+  { path: '/upload', router: require('./upload') },
+  { path: '/analytics', router: require('./analytics') },
+  { path: '/groups', router: require('./groups') },
+  { path: '/mentor', router: require('./mentor-edit') },
+  { path: '/send-mail', router: require('./send-mail') },
+  { path: '/mentors', router: require('./mentors') },
+  { path: '/mail-draft', router: require('./mail-draft') },
+  { path: '/sender-emails', router: require('./sender-emails') },
+  { path: '/evaluation-settings', router: require('./evaluation-settings') },
+  { path: '/year-settings', router: require('./year-settings') },
+  { path: '/audit-logs', router: require('./audit-logs') },
+  { path: '/users', router: require('./users') },
+];
+
+const mountProtectedApi = (app, { authRequired }) => {
+  app.use('/api', authRequired);
+  app.use('/api', requireYearAccess);
+  app.use('/api', restrictSelfService);
+  app.use('/api', enforceYearLock);
+
+  for (const { path, router } of OFFICE_ROUTERS) {
+    app.use(`/api${path}`, router);
+  }
+};
+
+module.exports = { mountProtectedApi, OFFICE_ROUTERS };

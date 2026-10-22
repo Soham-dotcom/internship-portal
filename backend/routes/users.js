@@ -12,7 +12,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { getSharedDb } = require('../db/connection');
-const { getUserModel, ROLES } = require('../models/User');
+const { getUserModel, OFFICE_ROLES } = require('../models/User');
 const { requireRole } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { parseYears } = require('../config/years');
@@ -83,8 +83,10 @@ router.post('/', audit('users.create', (req, res) => ({
     if (!USERNAME.test(username)) {
       return res.status(400).json({ success: false, message: 'Username: 3–64 characters, letters, numbers and . _ @ - only.' });
     }
-    if (!ROLES.includes(role)) {
-      return res.status(400).json({ success: false, message: `Role must be one of: ${ROLES.join(', ')}` });
+    // Students and evaluators get accounts from provisioning, which links them to
+    // their record; this form is for office accounts only.
+    if (!OFFICE_ROLES.includes(role)) {
+      return res.status(400).json({ success: false, message: `Role must be one of: ${OFFICE_ROLES.join(', ')}` });
     }
     const problem = checkPassword(password, username) || checkYears(allowedYears);
     if (problem) return res.status(400).json({ success: false, message: problem });
@@ -120,8 +122,10 @@ router.patch('/:id', audit('users.update', (req, res) => res.locals.auditDetails
     const { role, status, allowedYears } = req.body || {};
     const isSelf = String(user._id) === String(req.user.id);
 
-    if (role !== undefined && !ROLES.includes(role)) {
-      return res.status(400).json({ success: false, message: `Role must be one of: ${ROLES.join(', ')}` });
+    // Roles only move between office roles, and never on a self-service account:
+    // promoting a student account to staff would hand a student the whole office.
+    if (role !== undefined && (!OFFICE_ROLES.includes(role) || !OFFICE_ROLES.includes(user.role))) {
+      return res.status(400).json({ success: false, message: `Only office accounts can change role, to one of: ${OFFICE_ROLES.join(', ')}` });
     }
     if (status !== undefined && !['active', 'disabled'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Status must be "active" or "disabled".' });

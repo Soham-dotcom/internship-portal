@@ -5,8 +5,7 @@ const helmet = require('helmet');
 const dotenv = require('dotenv');
 const path = require('path');
 const { connectToMongo } = require('./db/connection');
-const { authRequired, requireYearAccess } = require('./middleware/auth');
-const { enforceYearLock } = require('./middleware/locks');
+const { authRequired } = require('./middleware/auth');
 const { loginLimiter, apiLimiter } = require('./middleware/rateLimit');
 const {
   sanitizeServerErrors,
@@ -14,20 +13,8 @@ const {
   errorHandler,
 } = require('./middleware/errorHandler');
 
-const internshipRoutes = require('./routes/internships');
-const uploadRoutes = require('./routes/upload');
-const analyticsRoutes = require('./routes/analytics');
-const groupRoutes = require('./routes/groups');
-const mentorEditRoutes = require('./routes/mentor-edit');
-const sendMailRoutes = require('./routes/send-mail');
-const mentorRoutes = require('./routes/mentors');
-const mailDraftRoutes = require('./routes/mail-draft');
-const senderEmailsRoutes = require('./routes/sender-emails');
-const evaluationSettingsRoutes = require('./routes/evaluation-settings');
 const authRoutes = require('./routes/auth');
-const yearSettingsRoutes = require('./routes/year-settings');
-const auditLogRoutes = require('./routes/audit-logs');
-const userRoutes = require('./routes/users');
+const { mountProtectedApi } = require('./routes');
 
 // Load .env from root directory or backend directory
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
@@ -166,26 +153,9 @@ app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth/change-password', loginLimiter);
 app.use('/api/auth', authRoutes);
 
-// Everything past this point requires a valid token, and the academic year in that
-// token must be one the account is actually permitted to open.
-app.use('/api', authRequired);
-app.use('/api', requireYearAccess);
-// A locked (finished) year is read-only: staff are refused, admins must give a reason.
-app.use('/api', enforceYearLock);
-
-app.use('/api/internships', internshipRoutes);
-app.use('/api/upload', uploadRoutes);
-app.use('/api/analytics', analyticsRoutes);
-app.use('/api/groups', groupRoutes);
-app.use('/api/mentor', mentorEditRoutes);
-app.use('/api/send-mail', sendMailRoutes);
-app.use('/api/mentors', mentorRoutes);
-app.use('/api/mail-draft', mailDraftRoutes);
-app.use('/api/sender-emails', senderEmailsRoutes);
-app.use('/api/evaluation-settings', evaluationSettingsRoutes);
-app.use('/api/year-settings', yearSettingsRoutes);
-app.use('/api/audit-logs', auditLogRoutes);
-app.use('/api/users', userRoutes);
+// Everything past this point requires a valid token, a permitted academic year, and
+// (for students and evaluators) stays inside /api/me. See routes/index.js.
+mountProtectedApi(app, { authRequired });
 
 // Unmatched API routes return JSON, never stray HTML.
 app.use('/api', notFoundHandler);

@@ -5,6 +5,38 @@ Newest first.
 
 ---
 
+## 2026-10-22: Students and evaluators get logins, behind a default-deny gate
+
+**Context.** Soham decided to open the portal to students, internal examiners and external
+evaluators (plan: `ROLE_ACCESS_PLAN.md`, contract: `API_ROLES.md`). Reading the auth code first
+turned up a trap: `authRequired` mapped **every non-admin role to `staff`**, and the ~40 office
+routes only checked "signed in". A student account added naively would have read every student's
+phone number, CTC and marks.
+
+**What.**
+- Roles: `admin`, `staff` (office) plus `student`, `internal_examiner`, `external_evaluator`
+  (self-service). The middleware keeps the real role and answers 401 for any role it doesn't know.
+- One gate, `restrictSelfService`, mounted once at `/api` between authentication and every
+  router: office roles pass; self-service roles may reach `/api/me/*` and nothing else (403
+  `FORBIDDEN`, audited as `access.refused`).
+- Route mounting moved from `server.js` to `routes/index.js`, so the test mounts exactly the
+  production chain. The test loops over the router list, so a router added later is covered
+  automatically.
+- The admin Users form handles office accounts only. Self-service accounts come from provisioning,
+  and a student account can never be promoted to staff or admin.
+
+**Why a gate, not per-route checks.** Same reasoning as the lock middleware: one place,
+default-deny, and new code is safe without anyone remembering to protect it.
+
+**Details that matter.** The `/me` check is case-sensitive while Express routing isn't, so
+`/api/ME/...` is refused (fails closed). The gate runs before the lock check, so a refused probe
+never costs a database read.
+
+**Rejected.** *Ownership filters inside the existing office routes:* one forgotten filter leaks
+everyone's data. *Separate apps per role:* duplicated auth and deployment for no gain at this size.
+
+---
+
 ## 2026-10-09: Phase 5 scope: what was built, what was deliberately skipped
 
 **Built:** CI, privacy (log redaction, export audit), accounts (change password, admin user

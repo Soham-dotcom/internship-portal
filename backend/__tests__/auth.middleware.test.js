@@ -23,6 +23,8 @@ const USERS = {
   disabled1: { _id: 'disabled1', username: 'gone', role: 'admin', status: 'disabled', allowedYears: [], tokenVersion: 0 },
   bumped: { _id: 'bumped', username: 'loggedout', role: 'staff', status: 'active', allowedYears: [], tokenVersion: 3 },
   legacy: { _id: 'legacy', username: 'old', role: 'admin', status: 'active', allowedYears: [] }, // no tokenVersion field yet
+  student1: { _id: 'student1', username: '2022300001', role: 'student', status: 'active', allowedYears: ['2026'], tokenVersion: 0 },
+  oddRole: { _id: 'oddRole', username: 'mystery', role: 'superuser', status: 'active', allowedYears: [], tokenVersion: 0 },
 };
 
 const findUser = async (id) => USERS[id] || null;
@@ -178,5 +180,20 @@ describe('requireYearAccess', () => {
     const token = sign({ sub: 'staff1', tv: 0 });
     const res = await request(buildApp()).get('/api/anyone').set(bearer(token));
     expect(res.status).toBe(400);
+  });
+});
+
+describe('authRequired: roles beyond the office', () => {
+  it('keeps a student a student (never silently promoted to staff)', async () => {
+    const token = sign({ sub: 'student1', year: '2026', tv: 0 });
+    const res = await request(buildApp()).get('/api/anyone').set(bearer(token));
+    expect(res.status).toBe(200);
+    expect(res.body.role).toBe('student');
+  });
+
+  it('fails closed on a role it does not know', async () => {
+    const token = sign({ sub: 'oddRole', year: '2026', tv: 0 });
+    const res = await request(buildApp()).get('/api/anyone').set(bearer(token));
+    expect(res.status).toBe(401);
   });
 });
