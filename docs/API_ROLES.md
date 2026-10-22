@@ -142,7 +142,10 @@ not an error. Office accounts get `record: null`.
   "examiners": {
     "internal": { "name": "Prof. …", "email": "…" },
     "external": { "name": "…", "email": "…" } },
-  "editableFields": ["phone", "documentLink", "companyLocation", "internshipTitle"],
+  "editableFields": {
+    "direct": ["phone"],
+    "needsApproval": ["startDate", "endDate", "internshipTitle", "companyLocation"] },
+  "pendingChange": null,
   "locked": false } }
 ```
 - `group` and either examiner may be `null` (not assigned yet).
@@ -150,29 +153,41 @@ not an error. Office accounts get `record: null`.
 - `locked: true` → the year is locked; render read-only.
 - 404 `NO_RECORD_THIS_YEAR`.
 
-### `PATCH /me/internship` ⏳
-Send only the fields being changed, from `editableFields`:
+### `PATCH /me/internship` ⏳ (revised: office approval)
+Send only the fields being changed:
 ```json
-{ "phone": "9876543210", "documentLink": "https://drive.google.com/…" }
+{ "phone": "9876543210", "startDate": "2026-01-05", "endDate": "2026-05-30" }
 ```
-→ 200 with the updated `student` object. Any other field is ignored. 400 for invalid values
-(`documentLink` must be an `https://` URL; text fields up to 200 characters). 423 if locked.
+- `phone` is applied straight away.
+- `startDate`, `endDate`, `internshipTitle`, `companyLocation` become a **change request** for the
+  office to approve. There's one open request per student; sending again replaces it.
+- The offer-letter link is **not** edited here: it is a document in the checklist (⏳, section 3).
+- → 200 `{ "data": { "student": {…}, "pendingChange": { "status": "pending", "submittedAt": "…",
+  "fields": { "startDate": { "from": null, "to": "2026-01-05" } } } } }`
+- Any other field is ignored. 400 for invalid values (dates must be real dates, with the end not
+  before the start; text up to 200 characters). 423 if the year is locked.
+- `GET /me/internship` also returns `pendingChange` (`pending`, or `rejected` with the office's
+  `note`), or `null`.
 
 ### `GET /me/weekly-reports` ⏳
 ```json
 { "success": true, "data": {
   "totalWeeks": 8,
-  "weeks": [ { "week": 1, "text": "Set up the data pipeline…" }, { "week": 2, "text": "" } ],
+  "weeks": [
+    { "week": 1, "summary": "Set up the data pipeline…", "link": "https://drive.google.com/…" },
+    { "week": 2, "summary": "", "link": "" } ],
   "locked": false } }
 ```
 
 ### `PUT /me/weekly-reports/:week` ⏳
 `:week` is 1…`totalWeeks`.
 ```json
-{ "text": "This week I…" }
+{ "summary": "This week I…", "link": "https://drive.google.com/…" }
 ```
-→ 200 with the saved week. Plain text, up to 2,000 characters; can be edited until the office locks
-the weekly-reports component (then 423). 400 for an out-of-range week or text that is too long.
+→ 200 with the saved week. **Both are required**: a plain-text summary (up to 2,000 characters)
+and an `https://` link to the full report. Can be edited until the office locks the weekly-reports
+component (then 423). 400 for an out-of-range week, a missing or too-long summary, or a missing or
+non-https link.
 
 ### `GET /me/results` ⏳
 403 `RESULTS_NOT_PUBLISHED` until the office publishes results. Then:
@@ -253,6 +268,13 @@ who doesn't have one yet: students get username = UID, evaluators username = ema
 ### `GET /users?role=student&search=&page=1` ⏳ (extended)
 The existing list, now filterable by `role` and paginated (`page`, 50 per page). Office accounts are
 unchanged.
+
+### Change requests (office: `admin`, `staff`) ⏳
+- `GET /change-requests?status=pending` lists students' requested corrections, with old → new values.
+- `POST /change-requests/:id/approve` applies the change. A field whose current value is no longer the
+  request's old value is **not** overwritten; it's reported back as a conflict.
+- `POST /change-requests/:id/reject` with `{ "note": "Offer letter link doesn't open" }` sends it back.
+  The student sees the note.
 
 ### `POST /year-settings/publish-results` ⏳
 ```json

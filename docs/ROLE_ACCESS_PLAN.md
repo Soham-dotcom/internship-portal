@@ -1,6 +1,6 @@
 # Plan: role-wise access for students and evaluators
 
-_Status: **APPROVED by Soham on 2026-10-22.** Building on branch `feature/role-access`. **Phase 0–1 done; at Checkpoint A, awaiting review.**_
+_Status: **APPROVED by Soham on 2026-10-22.** Building on branch `feature/role-access`. **Phase 0–1 done (Checkpoint A).** Scope extended on 2026-10-22 with the features Soham picked from [ROADMAP.md](ROADMAP.md) (marked with their roadmap numbers below)._
 
 ## 1. Goal
 
@@ -69,10 +69,16 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 
 ### Phase 2: Student
 - [ ] **T6: `GET /api/me/internship`.** Own record (marks removed unless published), group name, examiner names and emails. *(S)*
-- [ ] **T7: `PATCH /api/me/internship`.** Allowlist only: `phone`, `documentLink` (offer letter), `companyLocation`, `internshipTitle`. Audited old → new; refused with 423 when the year is locked.
-  *Accept:* smuggled `uid`, `companyName`, marks or `assignedGroup` are ignored (test). *(S)*
-- [ ] **T8: Weekly reports (R9).** `GET /api/me/weekly-reports`, `PUT /api/me/weekly-reports/:week`. Week range 1..`totalWeeks`; length cap; recomputes the completed count; 423 once that component is locked. *(M)*
+- [ ] **T7: `PATCH /api/me/internship` + change requests** _(revised 2026-10-22 after Soham chose "office approves students' changes")_.
+  `phone` applies at once. **Internship facts** (`startDate`, `endDate`, `internshipTitle`, `companyLocation`) create one pending **change request** per student (old → new per field; resubmitting replaces it). The offer-letter link moved to the document checklist (T8b), which has its own submit-and-verify flow, so nothing is handled twice.
+  Office: list pending requests, approve (applied only if the current value is still the old one, otherwise reported as a conflict), or reject with a note.
+  Everything is audited, and refused with 423 when the year is locked.
+  *Accept:* smuggled `uid`, `companyName`, marks or `assignedGroup` are ignored; an approval never overwrites a value someone changed since (tests). *(M)*
+- [ ] **T8: Weekly reports (R9).** `GET /api/me/weekly-reports`, `PUT /api/me/weekly-reports/:week` with a **summary and a link** (both required; Soham, 2026-10-22). The summary stays in `weekly_report_data.weekN` so the office viewer keeps working; the link is stored next to it. Week range 1..`totalWeeks`; length cap; `https://` links only; recomputes the completed count; 423 once that component is locked. *(M)*
+- [ ] **T8b: Document checklist (roadmap 8.2).** Offer letter, joining letter, completion certificate, final report, as links. Student submits or replaces a link; the office marks it verified or rejects it with a note (office side in T16f). The offer letter is the existing `documentLink`. *(M)*
 - [ ] **T9: Server-side final score (R8) + results publish.** `utils/finalScore.js` (unit-tested against the browser formula on real-shaped data); admin `POST /api/year-settings/publish-results`; `GET /api/me/results` returns 403 `RESULTS_NOT_PUBLISHED` until then. *(M)*
+- [ ] **T9b: Official result sheet (roadmap 7.3).** Office export of server-calculated final scores, by branch, for the exam cell. Audited like every export. *(S)*
+- [ ] **T8c: Progress tracker (roadmap 8.3).** `GET /api/me/progress`: the student's steps (record, group, weekly reports x of N, documents, results), each done / pending, with due dates once deadlines exist (T16c). *(S)*
 
 **Checkpoint B:** student flow works end to end through the API; IDOR tests: student A can never see B.
 
@@ -82,20 +88,37 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 - [ ] **T12: `PUT /api/me/students/:uid/marks`.** Only the components for their type (Q1); only students in their own groups; `utils/marks.js` ranges; never a lock override; audited old → new.
   *Accept:* marking another evaluator's student → 404; writing a component not theirs → 403; locked component → 423 with no override path. *(M)*
 
+- [ ] **T12b: Submit marks (roadmap 7.1).** An evaluator marks a group's components "submitted"; after that only the office can reopen. The office sees who has and hasn't submitted (feeds the dashboard). *(M)*
+
 **Checkpoint C:** evaluator flow end to end; all IDOR/abuse tests green.
 
 ### Phase 4: Test-harness frontend (functional, not a design)
 - [ ] **T13: Session + routing by role.** `session.js` stops coercing roles; after sign-in each role lands on its own home; staff nav hidden for self-service roles; "change your password" page forced on first login; forgot/reset pages. *(M)*
 - [ ] **T14: Student pages:** My internship (view + edit allowed fields), Weekly reports, Results. *(M)*
 - [ ] **T15: Evaluator pages:** My groups, marks entry per student, roster download. *(M)*
-- [ ] **T16: Office additions:** Users page gets "Provision accounts" (download the CSV once) and a role filter; Locks page gets "Publish results". *(S–M)*
+- [ ] **T16: Office additions:** Users page gets "Provision accounts" (download the CSV once), a role filter with paging, and a "never signed in" marker; Locks page gets "Publish results"; a change-request queue (approve / reject with a note). *(M)*
+- [ ] **T16b: Cycle dashboard (roadmap 6.1).** Counts per stage (imported → grouped → evaluators assigned → mailed → marks in, per component → published) and a **needs attention** list: students without a group, groups without evaluators, marks not submitted, missing weekly reports or documents, pending change requests. *(M)*
+- [ ] **T16c: Deadlines (roadmap 6.2).** The office sets due dates (each weekly report, documents, marks); students and evaluators see what's due next; the progress tracker shows them. *(S)*
+- [ ] **T16d: Send reminders (roadmap 6.3).** **Only when the admin clicks Send:** preview who would be reminded of what, pick the groups of people, send one combined email per person, show progress, audit it, and warn and batch above the daily mail limit. Never automatic. *(M)*
+- [ ] **T16e: Notices (roadmap 6.6).** The office posts announcements to all students, one branch, or evaluators; they appear on their home page. *(S)*
+- [ ] **T16f: Document verification (roadmap 8.2, office side).** A queue of submitted links to verify or reject with a note. *(S)*
 
 **Checkpoint D:** in the browser on a throwaway database: provision → first login → change password → each role's flow → publish → student sees results; `CI=true` build clean.
 
 ### Phase 5: Before real users (needs Soham's OK; see Q3)
 - [ ] **T17: httpOnly cookie sessions.** Serve the API through a Vercel rewrite (`/api → Render`) so the cookie is first-party (`Secure`, `HttpOnly`, `SameSite=Lax`), plus a CSRF check on writes; remove the token from `localStorage`. Cross-site cookies straight to `onrender.com` would be blocked as third-party by Safari and increasingly by Chrome, which is why the proxy is part of the fix. *(L, split when reached)*
+- [ ] **T17b: Practice copy (staging).** A second free Render service + Atlas project (Soham creates the accounts); the branch is deployed there first. *(S)*
+- [ ] **T17c: Load check.** Simulate a lab of first sign-ins on staging; decide between staggered sessions, a lighter bcrypt cost for chosen passwords, or a paid server for onboarding week. *(S)*
+- [ ] **T17d: Privacy notice + help.** What we store, who sees it, for how long (follow the college's policy); "Contact the office" and a short FAQ. *(S)*
+- [ ] **T17e: Monitoring (roadmap 9.7).** An uptime check on `/api/health` and error alerts by email (free tools). *(S)*
+- [ ] **T17f: Clean-up (roadmap 9.8).** Block very common passwords (before students choose theirs); remove the duplicate `package.json` once Render's build setting is confirmed; delete dead routes; triage `npm audit`. *(S–M)*
 - [ ] **T18: Docs:** ARCHITECTURE, DECISIONS (R1–R11), PROGRESS, RUNBOOK (onboarding a year: provision → distribute → reset help), INTERVIEW_PREP, README. *(done incrementally, finalised here)*
-- [ ] **T19: Production rollout (each step needs Soham's OK):** push and deploy → backup first → provision one test student and one test evaluator → verify → provision the year.
+- [ ] **T19: Production rollout (each step needs Soham's OK):** push and deploy → backup first → **clear the wrong start/end dates** (Soham chose this; confirmed again before running) → provision one test student and one test evaluator → verify → provision the year, branch by branch.
+
+### Release 2: right after launch
+- [ ] **R2.1: Mail all groups (roadmap 6.4).** One click; progress, retry, per-group status. *(M)*
+- [ ] **R2.2: Reports across years (roadmap 9.5).** Companies, stipends and branch participation over several years, exportable for NAAC/NBA. *(M)*
+- [ ] **R2.3: New-year wizard (roadmap 9.6).** Start the next academic year from the portal (what `scripts/init-year.js` does today). *(S)*
 
 ## 6. Testing strategy
 
@@ -126,4 +149,9 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 5. **Weekly reports:** a short typed summary per week (length-capped), stored in the existing `weekly_report_data.weekN`. No file uploads (Render's free disk is wiped on restart; storage would add a service).
 6. **Examiner contacts:** students see their internal examiner's and external evaluator's **names and emails**.
 7. **Marks import:** the office's Excel marks import **stays** alongside portal entry for this transition year. Latest write wins, every change is audited old → new, and component locks stop late overwrites.
-8. **Student-editable fields** (my default, not asked): `phone`, `documentLink`, `companyLocation`, `internshipTitle`.
+8. **Student-editable fields:** `phone` directly. `startDate`, `endDate`, `internshipTitle` and `companyLocation` through office-approved change requests (the offer-letter link goes through the document checklist instead) (Soham, 2026-10-22: data comes from the sheet import **and** students, and the office approves students' changes).
+9. **Documents are links only** (no uploads). **Launch target: about 2 months** (late December 2026).
+10. **Weekly reports: a summary and a link** each week (supersedes decision 5's "text only").
+11. **Wrong start/end dates are cleared at launch** after a backup; students submit real dates for approval.
+12. **Reminders are sent only when the admin clicks Send.**
+13. **Scope:** roadmap 6.1, 6.2, 6.3, 6.6, 7.1, 7.3, 8.2, 8.3, 9.7, 9.8 in the launch; 6.4, 9.5, 9.6 right after it.
