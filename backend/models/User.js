@@ -35,6 +35,16 @@ const userSchema = new mongoose.Schema({
   name: { type: String, default: '' },
   email: { type: String, default: '' },
 
+  /**
+   * Which record a self-service account belongs to, by natural key: a student's UID,
+   * or an evaluator's email (stored lower-case). Resolved in the selected year's
+   * database on each request, so re-imports and new years never break the link.
+   */
+  link: {
+    uid: { type: String, default: undefined },
+    email: { type: String, default: undefined, lowercase: true, trim: true },
+  },
+
   // Per-account brute-force protection. The IP rate limiter alone cannot stop an
   // attacker who rotates addresses against a single known username.
   failedLoginAttempts: { type: Number, default: 0 },

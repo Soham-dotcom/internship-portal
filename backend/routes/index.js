@@ -36,6 +36,9 @@ const mountProtectedApi = (app, { authRequired }) => {
   app.use('/api', restrictSelfService);
   app.use('/api', enforceYearLock);
 
+  // Self-service area: the only place students and evaluators may go.
+  app.use('/api/me', require('./me'));
+
   for (const { path, router } of OFFICE_ROUTERS) {
     app.use(`/api${path}`, router);
   }

@@ -97,15 +97,17 @@ email exists, we have sent a reset link"). The email links to
 
 ## 2. Me (any signed-in role)
 
-### `GET /me` ⏳
+### `GET /me` ✅
 ```json
 { "success": true, "data": {
   "username": "2022300001", "role": "student", "name": "Asha Patil", "email": "asha@…",
   "year": "2026", "mustChangePassword": false,
   "record": { "found": true } } }
 ```
-`record.found: false` means the account has no student or evaluator record in this year. Show a
-"no record for this year" state, not an error.
+`record.found: false` means the account has no student or evaluator record in this year (never
+imported, or the student is in the office's Recycle Bin). Show a "no record for this year" state,
+not an error. Office accounts get `record: null`. `mustChangePassword` arrives with the first-login
+flow (⏳).
 
 ---
 

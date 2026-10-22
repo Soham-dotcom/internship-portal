@@ -13,7 +13,7 @@ const defaultFindUser = (id) => {
   if (!mongoose.Types.ObjectId.isValid(id)) return null;
   return getUserModel(getSharedDb())
     .findById(id)
-    .select('username role status allowedYears tokenVersion')
+    .select('username role status allowedYears tokenVersion name email link')
     .lean();
 };
 
@@ -74,6 +74,10 @@ const createAuthRequired = ({ findUser = defaultFindUser } = {}) => async (req, 
     role: user.role,
     year: payload.year,
     allowedYears: Array.isArray(user.allowedYears) ? user.allowedYears.map(String) : [],
+    name: user.name || '',
+    email: user.email || '',
+    // Self-service accounts only: which student / evaluator record is theirs.
+    link: user.link || null,
   };
   req.year = payload.year;
 
