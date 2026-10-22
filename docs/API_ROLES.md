@@ -224,17 +224,24 @@ document sends it back to `submitted`. 400 for a link that isn't `https://` (no 
 404 for an unknown `:key`, 423 if the year is locked. Remind students that a Drive link must be
 shared so the office can open it.
 
-### `GET /me/results` ⏳
-403 `RESULTS_NOT_PUBLISHED` until the office publishes results. Then:
+### `GET /me/results` ✅
+403 `RESULTS_NOT_PUBLISHED` until an admin publishes results for the year. Then:
 ```json
 { "success": true, "data": {
   "publishedAt": "2026-05-30T10:00:00.000Z",
   "components": [
-    { "key": "meeting_attended", "label": "Meeting attendance", "score": 1, "max": 1, "weight": 10 },
-    { "key": "external_marks", "label": "Industry evaluator marks", "score": 82, "max": 100, "weight": 30 } ],
-  "finalScore": 78.4 } }
+    { "key": "meeting_attended", "label": "Meeting attendance", "mark": 1, "outOf": 1, "percent": 100, "weight": 10 },
+    { "key": "weekly_reports_completed", "label": "Weekly reports", "mark": 7, "outOf": 8, "percent": 88, "weight": 30 },
+    { "key": "final_report_submitted", "label": "Final report", "mark": 1, "outOf": 1, "percent": 100, "weight": 10 },
+    { "key": "external_marks", "label": "Industry evaluator marks", "mark": 80, "outOf": 100, "percent": 80, "weight": 25 },
+    { "key": "external_viva_marks", "label": "External viva", "mark": 33, "outOf": 40, "percent": 83, "weight": 12.5 },
+    { "key": "internal_viva_marks", "label": "Internal viva", "mark": 30, "outOf": 40, "percent": 75, "weight": 12.5 } ],
+  "finalScore": 86.2 } }
 ```
-`finalScore` (out of 100) is computed by the server; don't recompute it in the browser.
+- `finalScore` (out of 100, one decimal) is calculated by the server with exactly the rules of the
+  office's Evaluation page. **Never recompute it in the browser.**
+- `finalScore: null` and a component with `percent: null` mean "not entered yet" (show "Pending").
+  Industry evaluator marks of 0 count as not entered, as on the office page.
 
 ---
 
@@ -327,9 +334,11 @@ unchanged.
   already reviewed it): reload and check again. 400 malformed id or missing link · 404 unknown
   student or document.
 
-### `POST /year-settings/publish-results` ⏳
+### `POST /year-settings/publish-results` ✅ (admin)
 ```json
 { "published": true }
 ```
-Releases (or withdraws) marks and final scores to students for the selected year. Audited.
-Independent of the year lock.
+Releases (`true`) or withdraws (`false`) marks and final scores for the selected year. Audited.
+Independent of the year lock, and works on a locked year (lock, check, then publish).
+`GET /year-settings` now also returns `resultsPublished`, `resultsPublishedAt`, `resultsPublishedBy`.
+400 `VALIDATION_FAILED` unless `published` is a boolean; 403 for non-admins.

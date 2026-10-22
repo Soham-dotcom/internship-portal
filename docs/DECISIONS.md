@@ -5,6 +5,49 @@ Newest first.
 
 ---
 
+## 2026-10-22: Final scores calculated on the server, copying the office page's rules exactly
+
+**What.** `utils/finalScore.js` calculates each student's weighted final score. Students see it at
+`GET /api/me/results`, only after an admin presses **Publish results**
+(`POST /api/year-settings/publish-results`), which is independent of the year lock. Until now
+the score existed only in the office's browser (`EvaluationOverview.js`).
+
+**Why copy the browser's quirks instead of "fixing" them.** If the server and the office's table
+gave different numbers, a student and the office would see different results for the same
+student. So the server reproduces the page exactly:
+- Weekly and viva percentages are rounded to whole numbers *before* weighting (7 of 8 weeks is
+  used as 88%, as the page shows it).
+- Industry marks of 0 count as "not entered" while a viva of 0 counts as 0 (known issue #5: the
+  database can't yet tell "not uploaded" from "scored zero").
+
+**How I know they match.** The test file contains a verbatim copy of the browser's functions and
+compares them with the server on 1,000 generated students (600 with awkward values, 400 complete).
+Every one matches. `toFixed` is safe to share between them because its rounding is specified
+exactly by the ECMAScript standard, so every browser and Node agree.
+
+**Next step this enables.** The office page can switch to the server's number, and the official
+result sheet (T9b) uses it. Fixing issue #5 (null for "not entered") then becomes a change in one
+place.
+
+---
+
+## 2026-10-22: Document checklist: links, verified against exactly what the office opened
+
+**What.** Offer letter, joining letter, completion certificate and final report, as links (Soham:
+links only). Students submit; the office verifies, or rejects with a note the student sees. The
+offer letter already existed as `documentLink` from the placement sheet: it shows as `imported`, and
+a new submission keeps `documentLink` in sync so the office's existing pages stay right.
+
+**The race this guards against.** The office opens a link, the student replaces it, and the office
+clicks Verify: the office has now "verified" a document it never saw. So the office sends the link
+it reviewed, and the update only applies if that is still the submitted link (409 otherwise). This
+is the same idea as change requests applying a field only if it still holds the old value.
+
+**Rejected.** *Real file uploads* (needs storage; Soham chose links). *A separate documents
+collection* (the checklist is small and always read with the student, so it lives on the record).
+
+---
+
 ## 2026-10-22: Students submit weekly reports where the office already looks
 
 **What.** `PUT /api/me/weekly-reports/:week { summary, link }`, both required (Soham's choice). The

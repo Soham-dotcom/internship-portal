@@ -24,6 +24,7 @@ const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
 const { DEFAULT_TOTAL_WEEKS, validateWeeklyReport, saveWeekPipeline } = require('../utils/weeklyReports');
 const { isDocumentKey, labelOf, presentDocuments } = require('../utils/documents');
 const { parseHttpsLink } = require('../utils/links');
+const { computeResults } = require('../utils/finalScore');
 
 const router = express.Router();
 
@@ -283,6 +284,31 @@ router.put('/weekly-reports/:week', requireRole('student'), audit('me.weekly-rep
         week: report.week, summary: report.summary, link: report.link, completed: saved.weekly_reports_completed,
       },
     });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * GET /api/me/results (students): own marks and final score, only after an admin
+ * publishes results. The score is computed here, by the same rules as the office's
+ * Evaluation page (utils/finalScore.js), never in the browser.
+ */
+router.get('/results', requireRole('student'), async (req, res, next) => {
+  try {
+    const settings = await getYearSettings(req.year);
+    if (!settings.resultsPublishedAt) {
+      return res.status(403).json({
+        success: false, code: 'RESULTS_NOT_PUBLISHED', message: 'Results for this year have not been published yet.',
+      });
+    }
+    const student = await resolveOwnRecord(req.user, req.year);
+    if (!student) return noRecordThisYear(res);
+
+    const evaluation = await getEvaluationSettingsModel(getYearDb(req.year))
+      .findOne({ key: 'default' }).select('weights totalWeeks').lean();
+    const { components, finalScore } = computeResults(student, evaluation || {});
+    return res.json({ success: true, data: { publishedAt: settings.resultsPublishedAt, components, finalScore } });
   } catch (error) {
     return next(error);
   }

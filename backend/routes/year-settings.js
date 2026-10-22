@@ -16,6 +16,9 @@ const view = (settings) => ({
   lockedBy: settings.lockedBy || null,
   lockReason: settings.lockReason || '',
   marksLocks: settings.marksLocks || [],
+  resultsPublished: Boolean(settings.resultsPublishedAt),
+  resultsPublishedAt: settings.resultsPublishedAt || null,
+  resultsPublishedBy: settings.resultsPublishedBy || null,
 });
 
 const readReason = (req) => String(req.body?.reason || '').trim();
@@ -89,6 +92,38 @@ router.put('/marks-locks', requireRole('admin'), audit('marks.lock-change', (req
       success: true,
       message: `${field} is now ${lock ? 'locked' : 'unlocked'}.`,
       data: view(await getYearSettings(req.year)),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * POST /api/year-settings/publish-results  { published: true|false } (admin)
+ * Releases marks and final scores to students, or withdraws them. Independent of
+ * the year lock (decision of 2026-10-22): locking for corrections never shows
+ * marks by accident. /year-settings is exempt from the year lock, so this works
+ * on a locked year, which is the normal order: lock, check, publish.
+ */
+router.post('/publish-results', requireRole('admin'), audit('year.results-publish', (req) => ({
+  published: req.body?.published,
+})), async (req, res, next) => {
+  try {
+    const { published } = req.body || {};
+    if (typeof published !== 'boolean') {
+      return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: 'Send { "published": true } or { "published": false }.' });
+    }
+    const settings = await model(req).findOneAndUpdate(
+      { key: 'default' },
+      { $set: published
+        ? { resultsPublishedAt: new Date(), resultsPublishedBy: req.user.username }
+        : { resultsPublishedAt: null, resultsPublishedBy: null } },
+      { new: true, upsert: true },
+    ).lean();
+    return res.json({
+      success: true,
+      message: published ? `Results for ${req.year} are now visible to students.` : `Results for ${req.year} are hidden from students.`,
+      data: view(settings),
     });
   } catch (error) {
     return next(error);

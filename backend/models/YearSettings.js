@@ -19,6 +19,11 @@ const yearSettingsSchema = new mongoose.Schema({
   lockedBy: { type: String, default: null },
   lockReason: { type: String, default: '' },
 
+  // Results visible to students (GET /api/me/results). Deliberately separate from
+  // the lock: a year can be locked for corrections before marks are released.
+  resultsPublishedAt: { type: Date, default: null },
+  resultsPublishedBy: { type: String, default: null },
+
   marksLocks: [{
     _id: false,
     field: { type: String, enum: MARK_FIELDS, required: true },
