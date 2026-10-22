@@ -5,6 +5,42 @@ Newest first.
 
 ---
 
+## 2026-10-22: Temporary passwords must be replaced; rate limits keyed by account, not campus IP
+
+**First sign-in.** Provisioned accounts, and any account an admin resets, carry
+`mustChangePassword`. Sign-in reports it. Until the password is changed, the token opens
+`GET /api/me` and nothing else (`403 PASSWORD_CHANGE_REQUIRED`, one middleware right after
+authentication). Change-password and logout live under `/api/auth`, so they keep working.
+*Why:* a temporary password has passed through the office, so it should stop working at its first use.
+Admin resets are included because the same logic applies: the office knows that password.
+
+**Rate limits redesigned for campus NAT.** A whole campus reaches the portal through a few NAT
+addresses. The old limits were keyed by IP alone, which became a real problem once 400 students
+can sign in:
+- *Login* (failures only): **per IP + username, 10 per 15 min** (stops guessing one account
+  without blocking the next student on the same Wi-Fi); **per IP, 300 per 15 min** (a ceiling
+  against one machine spraying many accounts or burning CPU on bcrypt); plus the existing
+  per-account lockout (8 failures, from any IP).
+- *General API*: was **1,000 per 15 min per IP**. 400 students making a handful of calls each
+  would have locked out the whole campus. Now **per signed-in account** (keyed by the *verified*
+  token subject; a forged or expired token counts as anonymous, so it can't buy a fresh
+  allowance), and per IP (3,000) only for anonymous traffic.
+- *Change-password*: was the per-IP login limiter, so 10 wrong passwords anywhere on campus would
+  have blocked first sign-in for every student. Now **per account**, after authentication.
+
+**Sign-in conveniences.** `year` is optional and defaults to the latest year the account may open,
+so students needn't know their "academic year". Usernames are matched exactly first, then
+lower-cased if they look like an email, so evaluators can type their email in any case.
+
+**Trade-offs.** The per-IP + username key lets one IP try 10 passwords on *each* account; the
+per-IP ceiling and per-account lockout cover that, and the real defence against weak chosen
+passwords is a password-strength rule (a common-password blocklist is a sensible next step). The
+limiter store is in memory, which is fine on one Render instance; several instances would need a
+shared store such as Redis. Onboarding should be staggered by branch so a few hundred first
+sign-ins in one session stay under the per-network ceiling.
+
+---
+
 ## 2026-10-22: Bulk provisioning with one-time temporary passwords
 
 **What.** `POST /api/users/provision { kind }` (admin) creates an account for every student,

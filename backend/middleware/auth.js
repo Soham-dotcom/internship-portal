@@ -13,7 +13,7 @@ const defaultFindUser = (id) => {
   if (!mongoose.Types.ObjectId.isValid(id)) return null;
   return getUserModel(getSharedDb())
     .findById(id)
-    .select('username role status allowedYears tokenVersion name email link')
+    .select('username role status allowedYears tokenVersion name email link mustChangePassword')
     .lean();
 };
 
@@ -78,6 +78,7 @@ const createAuthRequired = ({ findUser = defaultFindUser } = {}) => async (req, 
     email: user.email || '',
     // Self-service accounts only: which student / evaluator record is theirs.
     link: user.link || null,
+    mustChangePassword: Boolean(user.mustChangePassword),
   };
   req.year = payload.year;
 
@@ -107,6 +108,22 @@ const requireRole = (...roles) => (req, res, next) => {
   }
 
   return next();
+};
+
+/**
+ * A temporary password (from provisioning or an admin reset) must be replaced
+ * before the account can do anything: until then the token opens GET /api/me only,
+ * so the client can show who is signed in. Change-password and logout live under
+ * /api/auth, outside this chain, and keep working.
+ */
+const requirePasswordChanged = (req, res, next) => {
+  if (!req.user?.mustChangePassword) return next();
+  if (req.method === 'GET' && req.path === '/me') return next();
+  return res.status(403).json({
+    success: false,
+    code: 'PASSWORD_CHANGE_REQUIRED',
+    message: 'Please choose a new password before continuing.',
+  });
 };
 
 const isSelfServicePath = (path) => path === '/me' || path.startsWith('/me/');
@@ -175,4 +192,5 @@ module.exports = {
   requireRole,
   requireYearAccess,
   restrictSelfService,
+  requirePasswordChanged,
 };

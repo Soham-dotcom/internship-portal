@@ -3,15 +3,16 @@
  * production server and the tests mount exactly the same chain.
  *
  * Order matters:
- *   authRequired         who is calling (token + a fresh read of the account)
- *   requireYearAccess    may they open this academic year?
- *   restrictSelfService  students and evaluators: /api/me only (default deny)
- *   enforceYearLock      a locked year is read-only (admins override with a reason)
+ *   authRequired            who is calling (token + a fresh read of the account)
+ *   requirePasswordChanged  a temporary password must be replaced first
+ *   requireYearAccess       may they open this academic year?
+ *   restrictSelfService     students and evaluators: /api/me only (default deny)
+ *   enforceYearLock         a locked year is read-only (admins override with a reason)
  *   routers
  *
  * The gate runs before the lock check so a refused student never costs a database read.
  */
-const { requireYearAccess, restrictSelfService } = require('../middleware/auth');
+const { requireYearAccess, restrictSelfService, requirePasswordChanged } = require('../middleware/auth');
 const { enforceYearLock } = require('../middleware/locks');
 
 const OFFICE_ROUTERS = [
@@ -32,6 +33,7 @@ const OFFICE_ROUTERS = [
 
 const mountProtectedApi = (app, { authRequired }) => {
   app.use('/api', authRequired);
+  app.use('/api', requirePasswordChanged);
   app.use('/api', requireYearAccess);
   app.use('/api', restrictSelfService);
   app.use('/api', enforceYearLock);

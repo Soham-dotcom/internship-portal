@@ -7,6 +7,7 @@ const { parseYears } = require('../config/years');
 const { authRequired } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { checkPassword, BCRYPT_ROUNDS } = require('../utils/password');
+const { changePasswordLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
@@ -16,6 +17,21 @@ const MAX_FAILED_ATTEMPTS = 8;
 const LOCK_MINUTES = 15;
 
 const INVALID_CREDENTIALS = 'Invalid username or password';
+
+/**
+ * Exact username first, then (for email-style usernames) the lower-case form:
+ * evaluator accounts are stored lower-case, but people type emails as they like.
+ * Exact first, so one account can never be matched by another's capitalisation.
+ */
+const findByUsername = async (User, raw) => {
+  const typed = String(raw).trim();
+  const exact = await User.findOne({ username: typed });
+  if (exact || !typed.includes('@')) return exact;
+  const lower = typed.toLowerCase();
+  return lower === typed ? null : User.findOne({ username: lower });
+};
+
+const latestYear = (years) => [...years].sort((a, b) => Number(b) - Number(a))[0] || null;
 
 router.get('/config', (req, res) => {
   const years = parseYears();
@@ -29,18 +45,19 @@ router.post('/login', audit('auth.login', (req, res) => ({
   outcome: res.statusCode < 400 ? 'success' : `failed (${res.statusCode})`,
 })), async (req, res, next) => {
   try {
-    const { username, password, year } = req.body || {};
-    if (!username || !password || !year) {
-      return res.status(400).json({ success: false, message: 'Username, password, and year are required' });
+    const { username, password } = req.body || {};
+    const requestedYear = req.body?.year;
+    if (!username || !password) {
+      return res.status(400).json({ success: false, message: 'Username and password are required' });
     }
 
     const years = parseYears();
-    if (!years.includes(String(year))) {
+    if (requestedYear && !years.includes(String(requestedYear))) {
       return res.status(400).json({ success: false, message: 'Invalid year selection' });
     }
 
     const User = getUserModel(getSharedDb());
-    const user = await User.findOne({ username: String(username).trim() });
+    const user = await findByUsername(User, username);
 
     // Same generic response whether or not the username exists.
     if (!user) {
@@ -87,7 +104,10 @@ router.post('/login', audit('auth.login', (req, res) => ({
     // The year is no longer taken on trust from the login form — it must be one
     // this account is permitted to open.
     const allowedYears = user.resolveAllowedYears(years);
-    if (!allowedYears.includes(String(year))) {
+    // No year sent: open the most recent year this account may use. Students and
+    // evaluators shouldn't have to know which "academic year" they belong to.
+    const year = requestedYear ? String(requestedYear) : latestYear(allowedYears);
+    if (!year || !allowedYears.includes(year)) {
       return res.status(403).json({
         success: false,
         message: 'You do not have access to this academic year.',
@@ -104,7 +124,7 @@ router.post('/login', audit('auth.login', (req, res) => ({
         sub: user._id.toString(),
         username: user.username,
         role: user.role,
-        year: String(year),
+        year,
         allowedYears,
         tv: user.tokenVersion || 0,
       },
@@ -118,8 +138,11 @@ router.post('/login', audit('auth.login', (req, res) => ({
         token,
         username: user.username,
         role: user.role,
-        year: String(year),
+        year,
         allowedYears,
+        // Provisioned or admin-reset accounts: the client must go straight to
+        // change-password; until then the server refuses everything but GET /api/me.
+        mustChangePassword: Boolean(user.mustChangePassword),
       }
     });
   } catch (error) {
@@ -132,7 +155,7 @@ router.post('/login', audit('auth.login', (req, res) => ({
  * holds a stolen session cannot lock the real owner out. Every existing session
  * (including this one) is signed out afterwards.
  */
-router.post('/change-password', authRequired, audit('auth.change-password', (req, res) => ({
+router.post('/change-password', authRequired, changePasswordLimiter, audit('auth.change-password', (req, res) => ({
   outcome: res.statusCode < 400 ? 'success' : `failed (${res.statusCode})`,
 })), async (req, res, next) => {
   try {
@@ -158,6 +181,7 @@ router.post('/change-password', authRequired, audit('auth.change-password', (req
 
     user.passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
     user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.mustChangePassword = false; // a password only its owner knows
     await user.save();
 
     return res.json({ success: true, message: 'Password changed. Please sign in again with your new password.' });

@@ -1,36 +1,107 @@
 const rateLimit = require('express-rate-limit');
+const jwt = require('jsonwebtoken');
+
+/**
+ * Rate limits, designed around one fact: a whole campus reaches the portal through
+ * a handful of NAT addresses. A limit keyed only by IP would let one student's
+ * typos, or one busy lab, lock out every other student. So limits are keyed by
+ * account wherever we know the account, and by IP only as a ceiling.
+ */
+const WINDOW_MS = 15 * 60 * 1000;
+const COMMON = { windowMs: WINDOW_MS, standardHeaders: 'draft-7', legacyHeaders: false };
 
 const jsonLimitResponse = (message) => (req, res) => {
   res.status(429).json({ success: false, message });
 };
 
+const usernameOf = (req) => String(req.body?.username ?? '').trim().toLowerCase().slice(0, 200);
+
 /**
- * Login throttle. Deliberately strict: this portal has a handful of accounts,
- * so a legitimate user never approaches this ceiling, while an automated
- * guessing attempt hits it almost immediately.
+ * Sign-in throttling, in layers (failures only):
  *
- * This is per-IP. Per-account lockout is handled separately on the User document
- * so that an attacker rotating IPs still cannot brute-force a single account.
+ *   per IP + username   10 / 15 min. Stops guessing one account from one place
+ *                       without blocking the next person behind the same IP.
+ *   per IP              300 / 15 min. A ceiling for one machine trying many accounts
+ *                       (password spraying) or burning CPU on bcrypt. High enough that
+ *                       an onboarding session of a few hundred students doesn't trip it.
+ *   per account         8 → locked for 15 min, from any IP (routes/auth.js, stored on
+ *                       the user, so rotating IPs doesn't help an attacker).
  */
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
+const createLoginLimiters = ({ perAccount = 10, perIp = 300, windowMs = WINDOW_MS } = {}) => [
+  rateLimit({
+    ...COMMON,
+    windowMs,
+    limit: perAccount,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => `${req.ip}|${usernameOf(req)}`,
+    handler: jsonLimitResponse('Too many sign-in attempts for this account. Please wait 15 minutes and try again.'),
+  }),
+  rateLimit({
+    ...COMMON,
+    windowMs,
+    limit: perIp,
+    skipSuccessfulRequests: true,
+    handler: jsonLimitResponse('Too many sign-in attempts from this network. Please wait 15 minutes and try again.'),
+  }),
+];
+
+/**
+ * Change-password checks the current password, so it needs guessing protection,
+ * but the caller is already signed in: key by account, not by (shared) IP.
+ * Mounted after authRequired.
+ */
+const createChangePasswordLimiter = ({ limit = 10, windowMs = WINDOW_MS } = {}) => rateLimit({
+  ...COMMON,
+  windowMs,
+  limit,
   skipSuccessfulRequests: true,
-  handler: jsonLimitResponse('Too many sign-in attempts. Please wait 15 minutes and try again.'),
+  keyGenerator: (req) => (req.user?.id ? `user:${req.user.id}` : `ip:${req.ip}`),
+  handler: jsonLimitResponse('Too many attempts. Please wait 15 minutes and try again.'),
 });
 
-/** Broad ceiling for the rest of the API — high enough to never affect real use. */
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 1000,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
+// Verified once per request and remembered: the limiter asks for the key and the limit separately.
+const SUBJECT = Symbol('rateLimitSubject');
+const signedInSubject = (req) => {
+  if (!(SUBJECT in req)) {
+    let subject = null;
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      try {
+        subject = jwt.verify(header.slice(7), process.env.JWT_SECRET)?.sub || null;
+      } catch {
+        subject = null; // expired or forged: treated as anonymous, so it can't buy a fresh allowance
+      }
+    }
+    req[SUBJECT] = subject;
+  }
+  return req[SUBJECT];
+};
+
+/**
+ * Broad ceiling for the whole API, high enough to never affect real use: per
+ * signed-in account (verified token), or per IP for anonymous callers. Keying by
+ * the verified token is what lets 400 students share one campus IP.
+ */
+const createApiLimiter = ({ perUser = 1000, perIp = 3000, windowMs = WINDOW_MS } = {}) => rateLimit({
+  ...COMMON,
+  windowMs,
+  limit: (req) => (signedInSubject(req) ? perUser : perIp),
+  keyGenerator: (req) => {
+    const subject = signedInSubject(req);
+    return subject ? `user:${subject}` : `ip:${req.ip}`;
+  },
   handler: jsonLimitResponse('Too many requests. Please slow down and try again shortly.'),
 });
 
+const loginLimiter = createLoginLimiters();
+const changePasswordLimiter = createChangePasswordLimiter();
+const apiLimiter = createApiLimiter();
+
 module.exports = {
   loginLimiter,
+  changePasswordLimiter,
   apiLimiter,
+  createLoginLimiters,
+  createChangePasswordLimiter,
+  createApiLimiter,
 };

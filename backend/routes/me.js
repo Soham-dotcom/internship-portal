@@ -15,14 +15,18 @@ const router = express.Router();
 // GET /api/me: who am I, and do I have a record in this year?
 router.get('/', async (req, res, next) => {
   try {
-    const { username, role, name, email } = req.user;
+    const {
+      username, role, name, email, mustChangePassword,
+    } = req.user;
     let record = null; // not applicable to office accounts
     if (SELF_SERVICE_ROLES.includes(role)) {
       record = { found: Boolean(await resolveOwnRecord(req.user, req.year)) };
     }
     res.json({
       success: true,
-      data: { username, role, name, email, year: String(req.year), record },
+      data: {
+        username, role, name, email, year: String(req.year), mustChangePassword: Boolean(mustChangePassword), record,
+      },
     });
   } catch (error) {
     next(error);

@@ -186,6 +186,8 @@ router.post('/:id/reset-password', audit('users.reset-password', (req, res) => r
 
     user.passwordHash = await bcrypt.hash(req.body.newPassword, BCRYPT_ROUNDS);
     user.tokenVersion = (user.tokenVersion || 0) + 1; // whoever had the old password is cut off
+    // The office knows this password, so it is temporary: replaced at next sign-in.
+    user.mustChangePassword = true;
     user.failedLoginAttempts = 0;
     user.lockUntil = null;
     await user.save();

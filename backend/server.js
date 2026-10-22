@@ -149,8 +149,7 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use('/api/auth/login', loginLimiter);
-// Change-password checks the current password, so it needs the same guessing protection.
-app.use('/api/auth/change-password', loginLimiter);
+// Change-password is limited per account inside routes/auth.js (after sign-in is known).
 app.use('/api/auth', authRoutes);
 
 // Everything past this point requires a valid token, a permitted academic year, and

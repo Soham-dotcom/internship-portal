@@ -51,10 +51,13 @@ Students and evaluators can call **only** `/auth/*` and `/me/*`. Every other end
 ### `GET /auth/config`
 Academic years offered at sign-in. → `{ data: { years: ["2025","2026"] } }`
 
-### `POST /auth/login`
+### `POST /auth/login` ✅
 ```json
 { "username": "2022300001", "password": "…", "year": "2026" }
 ```
+- `year` is **optional**. Without it, the server opens the most recent year the account may use,
+  so the student and evaluator sign-in screens don't need a year picker.
+- Evaluators may type their email in any letter case.
 → 200
 ```json
 { "success": true, "data": {
@@ -65,17 +68,21 @@ Academic years offered at sign-in. → `{ data: { years: ["2025","2026"] } }`
   allowed · 429 too many attempts.
 - If `mustChangePassword` is `true`, send the user straight to change-password. Until they do,
   every call except `/auth/change-password`, `/auth/logout` and `GET /me` returns
-  `403 PASSWORD_CHANGE_REQUIRED`. ⏳
+  `403 PASSWORD_CHANGE_REQUIRED`. This applies to provisioned accounts and to any account an admin
+  has just reset.
+- Rate limits: 10 failed attempts per account per 15 minutes from one network, and 300 failed
+  attempts per network. Students on shared campus Wi-Fi don't block each other.
 
-### `POST /auth/change-password`
+### `POST /auth/change-password` ✅
 ```json
 { "currentPassword": "…", "newPassword": "…" }
 ```
 → 200. **This signs the user out everywhere** (the current token stops working too), so send them to
 sign in again with the new password. Rules: 12–128 characters, must not contain the username.
-400 with a message if the current password is wrong or the new one breaks a rule.
+400 with a message if the current password is wrong or the new one breaks a rule. Clears
+`mustChangePassword`. Limited to 10 failed attempts per account per 15 minutes.
 
-### `POST /auth/logout`
+### `POST /auth/logout` ✅
 → 200. Ends every session of this account.
 
 ### `POST /auth/forgot-password` ⏳
@@ -106,8 +113,7 @@ email exists, we have sent a reset link"). The email links to
 ```
 `record.found: false` means the account has no student or evaluator record in this year (never
 imported, or the student is in the office's Recycle Bin). Show a "no record for this year" state,
-not an error. Office accounts get `record: null`. `mustChangePassword` arrives with the first-login
-flow (⏳).
+not an error. Office accounts get `record: null`.
 
 ---
 
