@@ -225,6 +225,42 @@ A cell starting with `=` is run as a formula when the file is opened in Excel. N
 come from imported sheets, so a name like `=HYPERLINK(...)` could run on the office PC. Cells
 starting with `= + - @` are prefixed with `'`.
 
+## Student self-service (Phase 2)
+
+**Q: Students can correct their own record. How do you stop them overwriting good data?**
+Only the phone changes directly. Dates, title and location become a change request the office
+approves. On approval each field is applied only if the record still holds the value the student
+saw. If the office changed it in the meantime, that field is reported as a conflict instead of
+being overwritten. It's optimistic concurrency, done per field.
+
+**Q: How do you guarantee one open request per student?**
+In the database, not in code: a *partial unique index* on `studentId` where `status` is
+`pending`. If two submissions race, one hits the index, and my code folds it into the other.
+A check-then-insert in code would leave a window between the check and the insert.
+
+**Q: Tell me about the "$" bug.**
+Saving a weekly report and recounting completed weeks happen in one MongoDB update pipeline,
+so the count can never disagree with the data. But inside a pipeline, text starting with "$" is
+treated as a field reference, so a summary like "$100 stipend" would have silently vanished. I wrap
+student text in `$literal`. To prove the test is meaningful, I removed the fix and watched the
+test fail.
+
+**Q: Why did you copy the browser's rounding quirks into the server?**
+The office already sees scores on its Evaluation page. If the server's number differed, a student
+and the office would disagree about the same mark. So the server reproduces the page exactly, and
+a test compares the two on 1,000 generated students. Fixing the quirks is now a change in one
+place, once the page reads the server's number.
+
+**Q: Any floating-point surprise?**
+Yes. A total of exactly 63.65 shows as 63.6, because 63.65 is stored in binary as 63.6499999…
+The office page does the same, so nothing disagreed. My hand calculation did, and the end-to-end
+check caught it. The fix later is to add up in integer hundredths.
+
+**Q: Why export results as .xlsx and not CSV?**
+In CSV, a name like `=HYPERLINK(...)` runs as a formula when opened in Excel (CSV injection). Typed
+string cells in .xlsx are never run as formulas. Where we do produce CSV (temporary passwords),
+risky cells are prefixed with `'`.
+
 ## Failure cases and scaling
 
 **Q: What happens if the database goes down?**

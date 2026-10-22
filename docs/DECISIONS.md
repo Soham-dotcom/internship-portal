@@ -30,8 +30,15 @@ with one sheet per branch plus "All", named `-draft` until results are published
 not CSV, on purpose. Typed string cells in `.xlsx` are never run as formulas, while CSV opened in Excel
 would need the `'` guard the provisioning CSV has.
 
+**A floating-point edge case, found at Checkpoint B.** A student whose exact total is 63.65 gets
+**63.6**, not 63.7: 63.65 can't be stored exactly in binary floating point (it's held as
+63.6499999…), so rounding to one decimal goes down. The office page does the identical arithmetic
+and shows 63.6 too, so nothing disagrees. But it isn't "school" rounding. Once the office page reads
+the server's number, the fix is one change in `utils/finalScore.js`: do the sum in integer
+hundredths (weights like 12.5 are exact halves) and round that.
+
 **Next step this enables.** The office page can switch to the server's number. Fixing issue #5
-(null for "not entered") then becomes a change in one place.
+(null for "not entered") and the rounding above then become changes in one place.
 
 ---
 

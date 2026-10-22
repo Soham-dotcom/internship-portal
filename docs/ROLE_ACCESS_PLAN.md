@@ -68,19 +68,19 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 **Checkpoint A (2026-10-22):** ✅ 271 backend tests green · ✅ the real `server.js` walked end to end on a throwaway database (26/26 checks) · ✅ security review of the diff (no defects; accepted gaps listed in `ARCHITECTURE.md` §7) · ⏳ review with Soham.
 
 ### Phase 2: Student
-- [ ] **T6: `GET /api/me/internship`.** Own record (marks removed unless published), group name, examiner names and emails. *(S)*
-- [ ] **T7: `PATCH /api/me/internship` + change requests** _(revised 2026-10-22 after Soham chose "office approves students' changes")_.
+- [x] **T6: `GET /api/me/internship`.** Own record (marks removed unless published), group name, examiner names and emails. *(S)*
+- [x] **T7: `PATCH /api/me/internship` + change requests** _(revised 2026-10-22 after Soham chose "office approves students' changes")_.
   `phone` applies at once. **Internship facts** (`startDate`, `endDate`, `internshipTitle`, `companyLocation`) create one pending **change request** per student (old → new per field; resubmitting replaces it). The offer-letter link moved to the document checklist (T8b), which has its own submit-and-verify flow, so nothing is handled twice.
   Office: list pending requests, approve (applied only if the current value is still the old one, otherwise reported as a conflict), or reject with a note.
   Everything is audited, and refused with 423 when the year is locked.
   *Accept:* smuggled `uid`, `companyName`, marks or `assignedGroup` are ignored; an approval never overwrites a value someone changed since (tests). *(M)*
-- [ ] **T8: Weekly reports (R9).** `GET /api/me/weekly-reports`, `PUT /api/me/weekly-reports/:week` with a **summary and a link** (both required; Soham, 2026-10-22). The summary stays in `weekly_report_data.weekN` so the office viewer keeps working; the link is stored next to it. Week range 1..`totalWeeks`; length cap; `https://` links only; recomputes the completed count; 423 once that component is locked. *(M)*
-- [ ] **T8b: Document checklist (roadmap 8.2).** Offer letter, joining letter, completion certificate, final report, as links. Student submits or replaces a link; the office marks it verified or rejects it with a note (office side in T16f). The offer letter is the existing `documentLink`. *(M)*
-- [ ] **T9: Server-side final score (R8) + results publish.** `utils/finalScore.js` (unit-tested against the browser formula on real-shaped data); admin `POST /api/year-settings/publish-results`; `GET /api/me/results` returns 403 `RESULTS_NOT_PUBLISHED` until then. *(M)*
-- [ ] **T9b: Official result sheet (roadmap 7.3).** Office export of server-calculated final scores, by branch, for the exam cell. Audited like every export. *(S)*
-- [ ] **T8c: Progress tracker (roadmap 8.3).** `GET /api/me/progress`: the student's steps (record, group, weekly reports x of N, documents, results), each done / pending, with due dates once deadlines exist (T16c). *(S)*
+- [x] **T8: Weekly reports (R9).** `GET /api/me/weekly-reports`, `PUT /api/me/weekly-reports/:week` with a **summary and a link** (both required; Soham, 2026-10-22). The summary stays in `weekly_report_data.weekN` so the office viewer keeps working; the link is stored next to it. Week range 1..`totalWeeks`; length cap; `https://` links only; recomputes the completed count; 423 once that component is locked. *(M)*
+- [x] **T8b: Document checklist (roadmap 8.2).** The office review API was built here too (so the feature works end to end); T16f is now only its test page. Offer letter, joining letter, completion certificate, final report, as links. Student submits or replaces a link; the office marks it verified or rejects it with a note (office side in T16f). The offer letter is the existing `documentLink`. *(M)*
+- [x] **T9: Server-side final score (R8) + results publish.** `utils/finalScore.js` (unit-tested against the browser formula on real-shaped data); admin `POST /api/year-settings/publish-results`; `GET /api/me/results` returns 403 `RESULTS_NOT_PUBLISHED` until then. *(M)*
+- [x] **T9b: Official result sheet (roadmap 7.3).** Office export of server-calculated final scores, by branch, for the exam cell. Audited like every export. *(S)*
+- [x] **T8c: Progress tracker (roadmap 8.3).** `GET /api/me/progress`: the student's steps (record, group, weekly reports x of N, documents, results), each done / pending, with due dates once deadlines exist (T16c). *(S)*
 
-**Checkpoint B:** student flow works end to end through the API; IDOR tests: student A can never see B.
+**Checkpoint B (2026-10-22):** ✅ 356 backend tests · ✅ the real `server.js` walked through every student and office flow on a throwaway database (19/19) · ✅ students can never see another student's data (tests, plus query-string tampering on the real server) · ✅ security review of the diff · ⏳ review with Soham.
 
 ### Phase 3: Evaluators
 - [ ] **T10: `GET /api/me/groups`.** Assigned groups and their students, minimal fields (R11), Recycle Bin students excluded. Works for both evaluator types. *(S)*
@@ -101,7 +101,7 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 - [ ] **T16c: Deadlines (roadmap 6.2).** The office sets due dates (each weekly report, documents, marks); students and evaluators see what's due next; the progress tracker shows them. *(S)*
 - [ ] **T16d: Send reminders (roadmap 6.3).** **Only when the admin clicks Send:** preview who would be reminded of what, pick the groups of people, send one combined email per person, show progress, audit it, and warn and batch above the daily mail limit. Never automatic. *(M)*
 - [ ] **T16e: Notices (roadmap 6.6).** The office posts announcements to all students, one branch, or evaluators; they appear on their home page. *(S)*
-- [ ] **T16f: Document verification (roadmap 8.2, office side).** A queue of submitted links to verify or reject with a note. *(S)*
+- [ ] **T16f: Document verification (roadmap 8.2, office side).** Test page for the review queue; the API exists since T8b. *(S)*
 
 **Checkpoint D:** in the browser on a throwaway database: provision → first login → change password → each role's flow → publish → student sees results; `CI=true` build clean.
 

@@ -37,6 +37,9 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Why it is built this way:
   default-deny gate, tested against every office route. Their accounts are bulk-provisioned with
   one-time temporary passwords that must be changed at first sign-in; "forgot password" sends a
   single-use, 30-minute email link.
+- **Students' corrections** to internship details go to the office as change requests; an
+  approval never overwrites a value the office changed meanwhile. **Results** reach students only
+  after an admin publishes them, calculated by the server with the office page's exact rules.
 - **Rate limits** are per account, not per IP, so hundreds of students on one campus network don't
   block each other.
 - **Marks:** edited only through validated endpoints (range-checked). Every single-student change

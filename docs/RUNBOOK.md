@@ -120,6 +120,20 @@ range, allowed branch values). This blocks bad data even from scripts or the Atl
    **dbAdmin** role. The app's own user should not have it.
 3. Re-run both steps whenever `backend/db/validators.js` changes, and after creating a new academic year.
 
+## 3b. Students' corrections, documents and results (branch `feature/role-access`)
+
+_The office pages for these arrive in Phase 4; until then they are API calls (`API_ROLES.md`
+section 5)._
+
+- **Change requests** (`/change-requests`): students' corrections to dates, title or location.
+  Approve, or reject with a note they will read. If approval reports a **conflict**, someone in the
+  office changed that field after the student asked: check it, and talk to the student if needed.
+- **Documents** (`/documents`): open the link, then verify or reject with a note (for example "the
+  link asks for access"). If the portal says the document changed, reload: the student sent a new link.
+- **Publishing results:** lock the marks components and check the **result sheet**
+  (`/results/export`, named `-draft` until published), then publish. Students see their marks
+  only after that. Publishing can be withdrawn; locking the year is a separate step.
+
 ## 4. Finalising a year (locks)
 
 In the portal, as an admin: **Locks & Finalisation**.

@@ -81,8 +81,9 @@ data lives in `spit-common`.
 | `groups` | year | `name` ("Group 7"), `students[]` (ObjectIds), `externalMentor`, `internalMentor`, `mailSent` | Low |
 | `mentors` / `internalmentors` | year | name, email, phone, `isAssigned` flag | Yes (contact PII) |
 | `maildrafts` | year | one `global` subject/body template + evaluation link | No |
+| `changerequests` | year | students' requested corrections: `{studentId, uid, fields: {field: {from, to}}, status, note, decidedBy}`; at most one `pending` per student (partial unique index) | Contains requested values |
 | `importbatches` | year | one per applied student import: inserted ids + every changed field (old/new) — powers "Undo last import" | Contains changed values |
-| `yearsettings` | year | year lock + locked marks components (who/when/why) | Integrity-critical |
+| `yearsettings` | year | year lock + locked marks components (who/when/why) + `resultsPublishedAt/By` | Integrity-critical |
 | `evaluationsettings` | year | `totalWeeks` + six weights | Integrity-critical (drives every final mark) |
 | `users` | common | username, bcrypt hash, `role` (admin/staff/student/internal_examiner/external_evaluator), `allowedYears`, lockout counters, `link` (student UID or evaluator email), `mustChangePassword`, `passwordReset` (SHA-256 of a reset token + expiry) | Credentials |
 | `senderemails` | common | sender address + **AES-256-GCM encrypted** SMTP app password | Secret |
@@ -119,6 +120,16 @@ increments `tokenVersion`.
 - *Every request:* the gate `restrictSelfService` lets these roles reach `/api/me/*` and nothing
   else. `/api/me` endpoints never take another person's id: `utils/selfService.js` resolves the
   caller's own record from `req.user.link` in the year's database.
+- *Students (Phase 2):* own record, group and examiners; the phone changes at once, while dates,
+  title and location become a **change request** the office approves (`routes/change-requests.js`,
+  applied only where the record still holds the old value); weekly reports (summary in
+  `weekly_report_data.weekN`, link in `weekly_report_links.weekN`, saved and recounted in one
+  pipeline update); a **document checklist** of links on `Internship.documents`, reviewed by the
+  office against the exact link it opened (`routes/documents.js`); a progress tracker.
+- *Results:* `utils/finalScore.js` computes the weighted final score with exactly the office page's
+  rules (proven on 1,000 generated students). Students see it only after an admin publishes
+  (`POST /api/year-settings/publish-results`); the office's result sheet (`routes/results.js`) uses
+  the same function.
 - *Forgot password:* `POST /api/auth/forgot-password` answers the same 200 at once, then (in the
   background) stores the SHA-256 of a fresh 256-bit token and emails a 30-minute, single-use link
   built from `FRONTEND_URL`. `POST /api/auth/reset-password` claims the token atomically with

@@ -2,6 +2,50 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-10-22: Role access, Phase 2 (students), plus roadmap v2
+
+**Planned.** Roadmap v2 approved (`ROADMAP.md`): launch in about 2 months; Soham picked dashboard,
+deadlines, manual reminders, notices, submit marks, result sheet, document checklist (with weekly
+report links), progress tracker, monitoring and clean-up for the launch, and mail-all, cross-year
+reports and a new-year wizard right after it.
+
+**Built** (branch `feature/role-access`, not pushed)
+- **T6** `GET /api/me/internship`: own record, the real group (from its member list) and both
+  examiners' names and emails. No marks, pay or ids.
+- **T7** Students' corrections: the phone changes at once; dates, title and location become one
+  change request per student; the office approves (conflict-safe) or rejects with a note.
+- **T8** Weekly reports: a summary and a link per week, saved with an atomic recount.
+- **T8b** Document checklist: four documents as links; the office verifies or rejects the exact link
+  it opened.
+- **T9** Final scores calculated on the server (same rules as the office page) and **Publish results**.
+- **T9b** Official result sheet: list plus Excel (one sheet per branch), "draft" until published.
+- **T8c** Progress tracker: six steps, each done / in progress / to do / needs attention.
+
+**Tested**
+- Backend: **356 tests** in 38 suites (85 new in this phase).
+- The final-score code is compared with a verbatim copy of the office page's code on **1,000
+  generated students**: identical on every one.
+- **The real `server.js`, end to end** (throwaway replica set, 19/19 checks): provision → own
+  password → own record (another student's UID in the query string is ignored) → phone at once,
+  dates as a request → office approves → weekly report with "$" text → document verified →
+  office queues closed to students → results hidden, then published → the student's score equals
+  the result sheet → progress tracker right → no student email or phone in the server log.
+
+**Bugs found and fixed before they shipped**
+- **A weekly-report summary starting with "$" would have vanished.** Inside a MongoDB update
+  pipeline, "$…" text reads as a field reference. Wrapped in `$literal`, and I confirmed the test
+  fails without it.
+- **An office approval could have overwritten a later correction.** Approvals now apply a field only
+  if it still holds the value the student saw (conflicts are reported).
+- **The office could have verified a document it never opened**, if the student replaced the link
+  meanwhile. Reviews now name the exact link (409 otherwise).
+- **My own audit test picked up the wrong entry under load** (earlier tests wrote similar entries);
+  it now looks for its exact entry, and the polling in all new tests waits longer.
+
+**Learned**
+- **63.65 rounds to 63.6**, because it can't be stored exactly in binary. The office page does the
+  same, so they agree; I'd expected 63.7 by hand. Recorded in DECISIONS with the one-place fix for later.
+
 ## 2026-10-22: Role access, Phase 0–1 (accounts for students and evaluators)
 
 Plan: `ROLE_ACCESS_PLAN.md` (approved today). Contract for the frontend team: `API_ROLES.md`.
