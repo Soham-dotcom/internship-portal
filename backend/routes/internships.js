@@ -372,6 +372,9 @@ const HISTORY_LABELS = {
   'marks-import.internal-viva-marks': 'Internal viva marks imported',
   'me.internship.update': 'Edited by the student',
   'me.weekly-report.submit': 'Weekly report submitted by the student',
+  'me.document.submit': 'Document submitted by the student',
+  'documents.verify': 'Document verified by the office',
+  'documents.reject': 'Document rejected by the office',
   'change-requests.approve': "Student's correction approved",
   'change-requests.reject': "Student's correction rejected",
 };

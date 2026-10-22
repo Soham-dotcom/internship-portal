@@ -201,6 +201,29 @@ non-https link (`http:`, `javascript:` and `user:password@` links are refused).
 → `{ "data": { "week": 2, "summary": "…", "link": "…", "completed": 3 } }`, where `completed` is the
 number of weeks with a summary (the same count the office's marks use).
 
+### `GET /me/documents` ✅
+```json
+{ "success": true, "data": {
+  "documents": [
+    { "key": "offerLetter", "label": "Offer letter", "link": "https://…", "status": "imported", "note": "", "submittedAt": null, "reviewedAt": null },
+    { "key": "joiningLetter", "label": "Joining letter", "link": "", "status": "missing", "note": "", "submittedAt": null, "reviewedAt": null },
+    { "key": "completionCertificate", "label": "Completion certificate", "link": "", "status": "missing", … },
+    { "key": "finalReport", "label": "Final report", "link": "https://…", "status": "rejected", "note": "The link asks for access", … } ],
+  "locked": false } }
+```
+Statuses: `missing` · `imported` (offer letter already on the placement sheet) · `submitted` (waiting
+for the office) · `verified` · `rejected` (show `note`, let them submit again).
+
+### `PUT /me/documents/:key` ✅
+`:key` is `offerLetter`, `joiningLetter`, `completionCertificate` or `finalReport`.
+```json
+{ "link": "https://drive.google.com/…" }
+```
+→ 200 `{ "data": { "key", "label", "link", "status": "submitted" } }`. Replacing a verified or rejected
+document sends it back to `submitted`. 400 for a link that isn't `https://` (no `user:password@`),
+404 for an unknown `:key`, 423 if the year is locked. Remind students that a Drive link must be
+shared so the office can open it.
+
 ### `GET /me/results` ⏳
 403 `RESULTS_NOT_PUBLISHED` until the office publishes results. Then:
 ```json
@@ -292,6 +315,17 @@ unchanged.
   (note required, up to 500 characters). The student sees the note.
 - 400 malformed id · 404 unknown id · 409 already decided · 423 year locked (admins can override
   with a reason, as everywhere).
+
+### Document review (office: `admin`, `staff`) ✅
+- `GET /documents?status=submitted|verified|rejected` (default `submitted`) → one row per student and
+  document: `[{ "studentId", "uid", "name", "key", "label", "link", "status", "submittedAt", "note",
+  "reviewedBy", "reviewedAt" }]`.
+- `POST /documents/:studentId/:key/verify` with `{ "link": "<the link you opened>" }`.
+- `POST /documents/:studentId/:key/reject` with `{ "link": "…", "note": "The link asks for access" }`
+  (note required, up to 500 characters). The student sees the note.
+- **409** if the document changed since it was opened (the student submitted a new link, or someone
+  already reviewed it): reload and check again. 400 malformed id or missing link · 404 unknown
+  student or document.
 
 ### `POST /year-settings/publish-results` ⏳
 ```json

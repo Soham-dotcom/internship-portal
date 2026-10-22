@@ -1,5 +1,15 @@
 const mongoose = require('mongoose');
 
+// One checklist document (roadmap 8.2): a link the student submits and the office reviews.
+const documentSchema = new mongoose.Schema({
+  link: { type: String, default: '' },
+  status: { type: String, enum: ['submitted', 'verified', 'rejected'], default: 'submitted' },
+  submittedAt: { type: Date, default: null },
+  note: { type: String, default: '' },
+  reviewedBy: { type: String, default: null },
+  reviewedAt: { type: Date, default: null },
+}, { _id: false });
+
 const internshipSchema = new mongoose.Schema({
   // Student Information
   email: { type: String, default: '' },
@@ -78,6 +88,14 @@ const internshipSchema = new mongoose.Schema({
   weekly_report_data: { type: mongoose.Schema.Types.Mixed, default: {} },
   // Students' weekly reports: the link to the full report, beside the summary above.
   weekly_report_links: { type: mongoose.Schema.Types.Mixed, default: {} },
+
+  // Document checklist (utils/documents.js). The offer letter mirrors documentLink.
+  documents: {
+    offerLetter: { type: documentSchema, default: undefined },
+    joiningLetter: { type: documentSchema, default: undefined },
+    completionCertificate: { type: documentSchema, default: undefined },
+    finalReport: { type: documentSchema, default: undefined },
+  },
 
   submittedAt: { type: Date, default: Date.now },
 

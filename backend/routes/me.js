@@ -22,6 +22,8 @@ const { validateStudentEdit, mergePending, sameValue } = require('../utils/chang
 const { ensureMarksWritable } = require('../middleware/locks');
 const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
 const { DEFAULT_TOTAL_WEEKS, validateWeeklyReport, saveWeekPipeline } = require('../utils/weeklyReports');
+const { isDocumentKey, labelOf, presentDocuments } = require('../utils/documents');
+const { parseHttpsLink } = require('../utils/links');
 
 const router = express.Router();
 
@@ -280,6 +282,61 @@ router.put('/weekly-reports/:week', requireRole('student'), audit('me.weekly-rep
       data: {
         week: report.week, summary: report.summary, link: report.link, completed: saved.weekly_reports_completed,
       },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// GET /api/me/documents (students): the checklist with each document's status.
+router.get('/documents', requireRole('student'), async (req, res, next) => {
+  try {
+    const student = await resolveOwnRecord(req.user, req.year);
+    if (!student) return noRecordThisYear(res);
+    const settings = await getYearSettings(req.year);
+    return res.json({ success: true, data: { documents: presentDocuments(student), locked: Boolean(settings.locked) } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * PUT /api/me/documents/:key (students) { link }: submit or replace a document link.
+ * A replaced document goes back to "submitted" for the office to review again. The
+ * offer letter also updates documentLink, which the office's existing pages use.
+ */
+router.put('/documents/:key', requireRole('student'), audit('me.document.submit', (req, res) => res.locals.auditDetails || { document: req.params.key }), async (req, res, next) => {
+  try {
+    const { key } = req.params;
+    if (!isDocumentKey(key)) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'No such document.' });
+    }
+    const link = parseHttpsLink(req.body?.link);
+    if (!link) {
+      return res.status(400).json({
+        success: false, code: 'VALIDATION_FAILED', message: 'Use an https:// link, such as a Google Drive share link.',
+      });
+    }
+    const student = await resolveOwnRecord(req.user, req.year);
+    if (!student) return noRecordThisYear(res);
+
+    const update = {
+      [`documents.${key}`]: {
+        link, status: 'submitted', submittedAt: new Date(), note: '', reviewedBy: null, reviewedAt: null,
+      },
+    };
+    if (key === 'offerLetter') update.documentLink = link;
+    await getInternshipModel(getYearDb(req.year)).updateOne({ _id: student._id }, { $set: update });
+
+    const before = presentDocuments(student).find((doc) => doc.key === key);
+    res.locals.auditDetails = {
+      uid: student.uid,
+      internshipId: String(student._id),
+      document: key,
+      changes: [{ field: labelOf(key), from: before.link || null, to: link }],
+    };
+    return res.json({
+      success: true, data: { key, label: labelOf(key), link, status: 'submitted' },
     });
   } catch (error) {
     return next(error);
