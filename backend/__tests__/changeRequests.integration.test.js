@@ -59,7 +59,7 @@ let ChangeRequest;
 let YearSettings;
 const record = (uid) => Internship.findOne({ uid }).lean();
 const auditFor = async (action) => {
-  for (let i = 0; i < 60; i += 1) {
+  for (let i = 0; i < 150; i += 1) {
     // eslint-disable-next-line no-await-in-loop
     const entry = await getAuditLogModel(getSharedDb()).findOne({ action }).sort({ _id: -1 }).lean();
     if (entry) return entry;

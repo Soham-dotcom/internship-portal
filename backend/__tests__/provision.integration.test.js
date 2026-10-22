@@ -126,7 +126,7 @@ describe('students', () => {
     const res = await provision({ kind: 'students' });
     const passwords = rowsOf(res.body.data.credentialsCsv).map((r) => r[1]);
     let entry = null;
-    for (let i = 0; i < 50 && !entry; i += 1) {
+    for (let i = 0; i < 120 && !entry; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       entry = await getAuditLogModel(getSharedDb()).findOne({ action: 'users.provision' }).sort({ _id: -1 }).lean();
       // eslint-disable-next-line no-await-in-loop

@@ -176,7 +176,7 @@ Send only the fields being changed:
 - `GET /me/internship` also returns `pendingChange` (`pending`, or `rejected` with the office's
   `note`), or `null`.
 
-### `GET /me/weekly-reports` ⏳
+### `GET /me/weekly-reports` ✅
 ```json
 { "success": true, "data": {
   "totalWeeks": 8,
@@ -185,8 +185,11 @@ Send only the fields being changed:
     { "week": 2, "summary": "", "link": "" } ],
   "locked": false } }
 ```
+- `totalWeeks` comes from the office's evaluation settings (default 8).
+- A week the office imported from Excel shows its summary with an empty `link`.
+- `locked: true` once the office locks weekly reports (or the whole year): render read-only.
 
-### `PUT /me/weekly-reports/:week` ⏳
+### `PUT /me/weekly-reports/:week` ✅
 `:week` is 1…`totalWeeks`.
 ```json
 { "summary": "This week I…", "link": "https://drive.google.com/…" }
@@ -194,7 +197,9 @@ Send only the fields being changed:
 → 200 with the saved week. **Both are required**: a plain-text summary (up to 2,000 characters)
 and an `https://` link to the full report. Can be edited until the office locks the weekly-reports
 component (then 423). 400 for an out-of-range week, a missing or too-long summary, or a missing or
-non-https link.
+non-https link (`http:`, `javascript:` and `user:password@` links are refused).
+→ `{ "data": { "week": 2, "summary": "…", "link": "…", "completed": 3 } }`, where `completed` is the
+number of weeks with a summary (the same count the office's marks use).
 
 ### `GET /me/results` ⏳
 403 `RESULTS_NOT_PUBLISHED` until the office publishes results. Then:

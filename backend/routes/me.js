@@ -19,6 +19,9 @@ const { getInternshipModel } = require('../models/Internship');
 const { getChangeRequestModel } = require('../models/ChangeRequest');
 const { audit } = require('../middleware/audit');
 const { validateStudentEdit, mergePending, sameValue } = require('../utils/changeRequests');
+const { ensureMarksWritable } = require('../middleware/locks');
+const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
+const { DEFAULT_TOTAL_WEEKS, validateWeeklyReport, saveWeekPipeline } = require('../utils/weeklyReports');
 
 const router = express.Router();
 
@@ -85,6 +88,15 @@ const saveChangeRequest = async (ChangeRequest, { student, open, requested, by }
     await saveChangeRequest(ChangeRequest, { student, open: raced, requested, by });
   }
 };
+
+const totalWeeksFor = async (db) => {
+  const settings = await getEvaluationSettingsModel(db).findOne({ key: 'default' }).select('totalWeeks').lean();
+  return settings?.totalWeeks || DEFAULT_TOTAL_WEEKS;
+};
+
+const isMarksComponentLocked = (settings, field) => Boolean(
+  settings.locked || (settings.marksLocks || []).some((lock) => lock.field === field),
+);
 
 const noRecordThisYear = (res) => res.status(404).json({
   success: false,
@@ -198,6 +210,75 @@ router.patch('/internship', requireRole('student'), audit('me.internship.update'
       data: {
         student: pick({ ...student, phone }, STUDENT_FIELDS),
         pendingChange: presentRequestToStudent(latest),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// GET /api/me/weekly-reports (students): every week of the year, with summary and link.
+router.get('/weekly-reports', requireRole('student'), async (req, res, next) => {
+  try {
+    const student = await resolveOwnRecord(req.user, req.year);
+    if (!student) return noRecordThisYear(res);
+
+    const [totalWeeks, settings] = await Promise.all([totalWeeksFor(getYearDb(req.year)), getYearSettings(req.year)]);
+    const summaries = student.weekly_report_data || {};
+    const links = student.weekly_report_links || {};
+    const weeks = Array.from({ length: totalWeeks }, (_, index) => {
+      const key = `week${index + 1}`;
+      return { week: index + 1, summary: String(summaries[key] ?? ''), link: String(links[key] ?? '') };
+    });
+
+    return res.json({
+      success: true,
+      data: { totalWeeks, weeks, locked: isMarksComponentLocked(settings, 'weekly_reports_completed') },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * PUT /api/me/weekly-reports/:week (students) { summary, link }
+ *
+ * Saves the week and recounts completed weeks in one atomic update, using the same
+ * rule as the Excel import, so the two can never disagree. Refused once the office
+ * locks weekly reports: students have no override.
+ */
+router.put('/weekly-reports/:week', requireRole('student'), audit('me.weekly-report.submit', (req, res) => res.locals.auditDetails || {}), async (req, res, next) => {
+  try {
+    const student = await resolveOwnRecord(req.user, req.year);
+    if (!student) return noRecordThisYear(res);
+
+    const db = getYearDb(req.year);
+    const report = validateWeeklyReport({
+      week: req.params.week, summary: req.body?.summary, link: req.body?.link,
+    }, await totalWeeksFor(db));
+    if (report.error) {
+      return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: report.error });
+    }
+    if (!(await ensureMarksWritable(req, res, ['weekly_reports_completed']))) return undefined;
+
+    const saved = await getInternshipModel(db).findOneAndUpdate(
+      { _id: student._id },
+      saveWeekPipeline(report),
+      { new: true },
+    ).select('weekly_reports_completed').lean();
+    if (!saved) return noRecordThisYear(res); // binned a moment ago
+
+    const before = String(student.weekly_report_data?.[`week${report.week}`] ?? '').trim();
+    res.locals.auditDetails = {
+      uid: student.uid,
+      internshipId: String(student._id),
+      week: report.week,
+      action: before ? 'updated' : 'submitted',
+    };
+    return res.json({
+      success: true,
+      data: {
+        week: report.week, summary: report.summary, link: report.link, completed: saved.weekly_reports_completed,
       },
     });
   } catch (error) {

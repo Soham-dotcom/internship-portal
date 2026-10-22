@@ -5,6 +5,28 @@ Newest first.
 
 ---
 
+## 2026-10-22: Students submit weekly reports where the office already looks
+
+**What.** `PUT /api/me/weekly-reports/:week { summary, link }`, both required (Soham's choice). The
+summary goes into `weekly_report_data.weekN`, the field the office's Excel import writes and its
+viewer reads. The link goes beside it in `weekly_report_links.weekN`, and the viewer returns it too.
+A week is refused once the office locks weekly reports; students have no override.
+
+**Why one atomic update.** Saving the week and recounting `weekly_reports_completed` happen in
+a single update pipeline, using the same rule as the import (weeks with a non-empty summary).
+A student's submission and an office import landing at the same moment can't leave the count wrong.
+
+**A bug that would have slipped through.** Inside an update pipeline, a string starting with `$` is
+read as a field reference, so a summary like "$100 stipend arrived" would have silently vanished.
+Student text is wrapped in `$literal`. A test proves it, and I checked that the test fails when the
+`$literal` is removed.
+
+**Links.** `utils/links.js` accepts only `https://` links to a real host: no `http:` (readable in
+transit), no `javascript:`/`data:` (would run code when the office clicks), no `user:pass@` (a
+phishing trick that hides the real host). The document checklist reuses it.
+
+---
+
 ## 2026-10-22: Students' corrections go through office-approved change requests
 
 **Context.** Soham decided that data comes from both the office's sheet import and the students,

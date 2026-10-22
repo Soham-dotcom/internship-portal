@@ -69,6 +69,7 @@ router.get('/weekly-reports', async (req, res) => {
       name: 1,
       uid: 1,
       weekly_report_data: 1,
+      weekly_report_links: 1,
       weekly_reports_completed: 1
     }).sort({ name: 1 });
 
@@ -370,6 +371,7 @@ const HISTORY_LABELS = {
   'marks-import.external-viva-marks': 'External viva marks imported',
   'marks-import.internal-viva-marks': 'Internal viva marks imported',
   'me.internship.update': 'Edited by the student',
+  'me.weekly-report.submit': 'Weekly report submitted by the student',
   'change-requests.approve': "Student's correction approved",
   'change-requests.reject': "Student's correction rejected",
 };

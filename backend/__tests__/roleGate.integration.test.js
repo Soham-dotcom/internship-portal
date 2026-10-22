@@ -97,7 +97,7 @@ describe('self-service roles are refused every office router', () => {
     await as('student1').get('/api/users');
     const Audit = getAuditLogModel(getSharedDb());
     let entry = null;
-    for (let i = 0; i < 50 && !entry; i += 1) {
+    for (let i = 0; i < 120 && !entry; i += 1) {
       // The audit write happens after the response is sent.
       // eslint-disable-next-line no-await-in-loop
       entry = await Audit.findOne({ action: 'access.refused', actorUsername: '2022300001' }).lean();

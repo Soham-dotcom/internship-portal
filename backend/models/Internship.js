@@ -76,6 +76,8 @@ const internshipSchema = new mongoose.Schema({
   external_viva_marks: { type: Number, default: 0 },
   internal_viva_marks: { type: Number, default: 0 },
   weekly_report_data: { type: mongoose.Schema.Types.Mixed, default: {} },
+  // Students' weekly reports: the link to the full report, beside the summary above.
+  weekly_report_links: { type: mongoose.Schema.Types.Mixed, default: {} },
 
   submittedAt: { type: Date, default: Date.now },
 
