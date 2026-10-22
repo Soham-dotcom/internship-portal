@@ -5,6 +5,43 @@ Newest first.
 
 ---
 
+## 2026-10-22: Forgot password by email, built to leak nothing
+
+**What.** `POST /api/auth/forgot-password { username }` emails a single-use link valid for 30
+minutes. `POST /api/auth/reset-password { token, newPassword }` sets the new password.
+
+**Security choices, each closing a specific attack.**
+- **Same answer, sent first.** The 200 response is identical for real and unknown accounts, and
+  goes out *before* the lookup and the email, so neither the message nor the response time
+  shows who has an account (account enumeration).
+- **Only a hash is stored.** The token is 32 random bytes; the database keeps its SHA-256.
+  A leaked copy of the users collection can't reset anyone. SHA-256 and not bcrypt, because the
+  token is random and long (nothing to brute-force), and a fast deterministic hash lets the
+  server look the account up by it.
+- **Link address from config, never from the request.** Building it from the `Host` header would
+  let an attacker request a reset for a victim with a forged host, so the emailed link points
+  at the attacker's site, and the victim's click hands over the token (host-header injection).
+- **Single use, atomically.** The token is claimed in the same update that sets the password,
+  filtered on the token hash, so two racing requests can't both succeed. A weak password is
+  refused *before* that update, so it doesn't burn the link.
+- **A reset ends everything.** `tokenVersion` is bumped (all sessions end), `mustChangePassword`
+  and any sign-in lockout are cleared (proving control of the inbox is a stronger check than a
+  temporary password).
+- **Mail-bombing limits.** 3 requests per account per hour (across all IPs) and 50 per network
+  per hour. A new request replaces the previous link.
+- **Disabled accounts and accounts without an email get no mail.** Each request's outcome
+  (`sent`, `no-account`, `no-email`, `disabled`, `failed`) goes to the audit log, so the office
+  can answer "I never got the email".
+
+**Refactor.** The SMTP transport moved from `routes/send-mail.js` to `utils/mailer.js`, unchanged,
+so group mails and system mails share one transport.
+
+**Trade-off.** The link sits in the user's mailbox and browser history until it's used or
+expires; single use plus a 30-minute expiry keeps that window small, and the contract asks the
+frontend to strip the token from the address bar.
+
+---
+
 ## 2026-10-22: Temporary passwords must be replaced; rate limits keyed by account, not campus IP
 
 **First sign-in.** Provisioned accounts, and any account an admin resets, carry

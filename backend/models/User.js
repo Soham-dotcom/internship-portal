@@ -49,6 +49,13 @@ const userSchema = new mongoose.Schema({
   // be replaced at first sign-in. Cleared by change-password / reset-password.
   mustChangePassword: { type: Boolean, default: false },
 
+  // Forgot-password: only the SHA-256 of the emailed token is stored, never the
+  // token itself. Removed when the link is used. See utils/passwordReset.js.
+  passwordReset: {
+    tokenHash: { type: String, default: undefined },
+    expiresAt: { type: Date, default: undefined },
+  },
+
   // Per-account brute-force protection. The IP rate limiter alone cannot stop an
   // attacker who rotates addresses against a single known username.
   failedLoginAttempts: { type: Number, default: 0 },

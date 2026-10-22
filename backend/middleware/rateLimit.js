@@ -8,6 +8,7 @@ const jwt = require('jsonwebtoken');
  * account wherever we know the account, and by IP only as a ceiling.
  */
 const WINDOW_MS = 15 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 const COMMON = { windowMs: WINDOW_MS, standardHeaders: 'draft-7', legacyHeaders: false };
 
 const jsonLimitResponse = (message) => (req, res) => {
@@ -93,15 +94,51 @@ const createApiLimiter = ({ perUser = 1000, perIp = 3000, windowMs = WINDOW_MS }
   handler: jsonLimitResponse('Too many requests. Please slow down and try again shortly.'),
 });
 
+/**
+ * Forgot-password sends an email, so it is limited per account across all IPs
+ * (nobody can bomb a student's inbox) and per IP (nobody can use the portal to send
+ * mass mail). Every request counts: the answer is always the same 200.
+ */
+const createForgotPasswordLimiters = ({ perAccount = 3, perIp = 50, windowMs = HOUR_MS } = {}) => [
+  rateLimit({
+    ...COMMON,
+    windowMs,
+    limit: perAccount,
+    keyGenerator: (req) => `forgot:${usernameOf(req)}`,
+    handler: jsonLimitResponse('A reset link was already requested several times for this account. Check your inbox, or try again in an hour.'),
+  }),
+  rateLimit({
+    ...COMMON,
+    windowMs,
+    limit: perIp,
+    handler: jsonLimitResponse('Too many reset requests from this network. Please try again later.'),
+  }),
+];
+
+/** Reset tokens are 256-bit, so guessing is hopeless; this just caps wasted work. */
+const createResetPasswordLimiter = ({ limit = 30, windowMs = WINDOW_MS } = {}) => rateLimit({
+  ...COMMON,
+  windowMs,
+  limit,
+  skipSuccessfulRequests: true,
+  handler: jsonLimitResponse('Too many attempts. Please wait 15 minutes and try again.'),
+});
+
 const loginLimiter = createLoginLimiters();
 const changePasswordLimiter = createChangePasswordLimiter();
 const apiLimiter = createApiLimiter();
+const forgotPasswordLimiters = createForgotPasswordLimiters();
+const resetPasswordLimiter = createResetPasswordLimiter();
 
 module.exports = {
   loginLimiter,
   changePasswordLimiter,
   apiLimiter,
+  forgotPasswordLimiters,
+  resetPasswordLimiter,
   createLoginLimiters,
+  createForgotPasswordLimiters,
+  createResetPasswordLimiter,
   createChangePasswordLimiter,
   createApiLimiter,
 };

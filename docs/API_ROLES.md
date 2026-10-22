@@ -85,20 +85,32 @@ sign in again with the new password. Rules: 12–128 characters, must not contai
 ### `POST /auth/logout` ✅
 → 200. Ends every session of this account.
 
-### `POST /auth/forgot-password` ⏳
+### `POST /auth/forgot-password` ✅
 ```json
 { "username": "2022300001" }
 ```
-→ **always** 200 with the same message, whether or not the account exists ("If an account with an
-email exists, we have sent a reset link"). The email links to
-`<frontend>/reset-password?token=<token>`. Rate-limited.
+→ **always** 200 with the same message, whether or not the account exists, so the screen can't be
+used to find out who has an account. Show the server's `message` as-is. The email links to
+`<frontend>/reset-password?token=<token>` and goes to the email on the account (taken from the
+student or evaluator record at provisioning). 400 `VALIDATION_FAILED` for an empty username.
+429 after 3 requests per account per hour, or 50 per network per hour.
 
-### `POST /auth/reset-password` ⏳
+### `POST /auth/reset-password` ✅
 ```json
 { "token": "<from the link>", "newPassword": "…" }
 ```
-→ 200, then sign in. 400 `VALIDATION_FAILED` for an expired, used or unknown token (links last
-30 minutes and work once) or a weak password.
+→ 200, then sign in with the new password. All existing sessions of the account end, any
+sign-in lockout is cleared, and `mustChangePassword` is cleared.
+400 `VALIDATION_FAILED` for an expired, used or unknown link (links last 30 minutes and work
+once), or a password that breaks the rules. A weak password does **not** use up the link, so
+let the user try again on the same page.
+
+**Two rules for the `/reset-password` page:**
+1. Read `token` from the URL, then remove it from the address bar with
+   `history.replaceState` so it doesn't linger in history.
+2. Load no third-party scripts, fonts or images on that page, so the token can't leak to other
+   sites. (Vercel sends `Referrer-Policy: strict-origin-when-cross-origin`, which already strips the
+   query string from cross-site requests. Treat this as a second layer of protection.)
 
 ---
 

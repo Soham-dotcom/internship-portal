@@ -7,7 +7,15 @@ const { parseYears } = require('../config/years');
 const { authRequired } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { checkPassword, BCRYPT_ROUNDS } = require('../utils/password');
-const { changePasswordLimiter } = require('../middleware/rateLimit');
+const {
+  changePasswordLimiter, forgotPasswordLimiters, resetPasswordLimiter,
+} = require('../middleware/rateLimit');
+const { getAuditLogModel } = require('../models/AuditLog');
+const { sendSystemMail } = require('../utils/mailer');
+const { redact } = require('../utils/redact');
+const {
+  createResetToken, hashResetToken, resetLink, resetEmail, RESET_TTL_MINUTES,
+} = require('../utils/passwordReset');
 
 const router = express.Router();
 
@@ -202,6 +210,105 @@ router.post('/logout', authRequired, audit('auth.logout'), async (req, res, next
     res.json({ success: true, message: 'Signed out' });
   } catch (error) {
     next(error);
+  }
+});
+
+const FORGOT_MESSAGE = 'If an account with an email address exists for that username, we have sent it a link '
+  + `to choose a new password. The link works once, for ${RESET_TTL_MINUTES} minutes.`;
+const INVALID_RESET_LINK = 'This reset link is invalid or has expired. Please request a new one.';
+
+/**
+ * Looks the account up, stores a fresh token hash (replacing any earlier link) and
+ * emails the link. Runs after the response has gone, so neither the answer nor its
+ * timing tells the caller whether the account exists. Writes one audit entry with
+ * the outcome, so the office can answer "I never got the email".
+ */
+const sendPasswordResetEmail = async (typedUsername, ip) => {
+  let outcome = 'no-account';
+  try {
+    const User = getUserModel(getSharedDb());
+    const user = await findByUsername(User, typedUsername);
+    if (user && user.username) {
+      if (user.status === 'disabled') {
+        outcome = 'disabled';
+      } else if (!user.email) {
+        outcome = 'no-email';
+      } else {
+        const { token, tokenHash, expiresAt } = createResetToken();
+        user.passwordReset = { tokenHash, expiresAt };
+        await user.save();
+        await sendSystemMail({ to: user.email, ...resetEmail({ name: user.name, link: resetLink(token) }) });
+        outcome = 'sent';
+      }
+    }
+  } catch (error) {
+    outcome = 'failed';
+    console.error('[auth] password reset email failed:', redact(error.message));
+  }
+
+  await getAuditLogModel(getSharedDb()).create({
+    actorUsername: 'system',
+    actorRole: 'system',
+    action: 'auth.password-reset-email',
+    method: 'POST',
+    path: '/api/auth/forgot-password',
+    statusCode: 200,
+    success: outcome === 'sent',
+    details: { username: typedUsername.slice(0, 100), outcome },
+    ip: ip || '',
+  }).catch((error) => console.error('[audit] failed to record password reset outcome -', error.message));
+};
+
+// POST /api/auth/forgot-password  { username }  — always the same 200.
+router.post('/forgot-password', forgotPasswordLimiters, (req, res) => {
+  const username = String(req.body?.username ?? '').trim();
+  if (!username) {
+    return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: 'Enter your username.' });
+  }
+  res.json({ success: true, message: FORGOT_MESSAGE });
+  sendPasswordResetEmail(username, req.ip);
+  return undefined;
+});
+
+/**
+ * POST /api/auth/reset-password  { token, newPassword }
+ *
+ * The link works once: the token is claimed in the same atomic update that sets the
+ * new password, so two requests racing with one link can't both succeed. A weak
+ * password is refused before the token is used up.
+ */
+router.post('/reset-password', resetPasswordLimiter, audit('auth.reset-password', (req, res) => ({
+  username: res.locals.resetUsername || null,
+  outcome: res.statusCode < 400 ? 'success' : `failed (${res.statusCode})`,
+})), async (req, res, next) => {
+  try {
+    const { token, newPassword } = req.body || {};
+    const invalidLink = () => res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: INVALID_RESET_LINK });
+    if (typeof token !== 'string' || !token || token.length > 200) return invalidLink();
+
+    const User = getUserModel(getSharedDb());
+    const tokenHash = hashResetToken(token);
+    const live = () => ({ 'passwordReset.tokenHash': tokenHash, 'passwordReset.expiresAt': { $gt: new Date() } });
+    const user = await User.findOne({ ...live(), status: { $ne: 'disabled' } }).select('username').lean();
+    if (!user || !user.username) return invalidLink();
+    res.locals.resetUsername = user.username;
+
+    const problem = checkPassword(newPassword, user.username);
+    if (problem) return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: problem });
+
+    const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    const claimed = await User.updateOne({ _id: user._id, ...live() }, {
+      $set: {
+        passwordHash, mustChangePassword: false, failedLoginAttempts: 0, lockUntil: null,
+      },
+      $unset: { passwordReset: 1 },
+      $inc: { tokenVersion: 1 }, // every existing session ends
+    });
+    if (claimed.modifiedCount !== 1) return invalidLink();
+
+    return res.json({ success: true, message: 'Password changed. Sign in with your new password.' });
+  } catch (error) {
+    return next(error);
   }
 });
 
