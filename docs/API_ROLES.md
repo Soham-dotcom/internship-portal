@@ -334,6 +334,16 @@ unchanged.
   already reviewed it): reload and check again. 400 malformed id or missing link · 404 unknown
   student or document.
 
+### Result sheet (office: `admin`, `staff`) ✅
+- `GET /results?branch=COMPS` (branch optional) → `{ "published": false, "totalWeeks": 8, "weights": {…},
+  "rows": [{ "uid", "name", "branch", "group", "percents": { "meeting_attended": 100, …,
+  "external_marks": 80, … }, "finalScore": 86.2 }] }`, sorted by branch then name. `finalScore: null`
+  = not every mark is in yet.
+- `GET /results/export?branch=COMPS` → an `.xlsx` download for the exam cell: one sheet per branch
+  plus `All` (or just the requested branch); "Pending" where a final score can't be calculated yet.
+  The file is named `results-<year>[-<branch>]-draft.xlsx` until results are published. Audited.
+- 400 `VALIDATION_FAILED` for an unknown branch. The scores are the same numbers students see.
+
 ### `POST /year-settings/publish-results` ✅ (admin)
 ```json
 { "published": true }

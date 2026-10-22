@@ -25,9 +25,13 @@ compares them with the server on 1,000 generated students (600 with awkward valu
 Every one matches. `toFixed` is safe to share between them because its rounding is specified
 exactly by the ECMAScript standard, so every browser and Node agree.
 
-**Next step this enables.** The office page can switch to the server's number, and the official
-result sheet (T9b) uses it. Fixing issue #5 (null for "not entered") then becomes a change in one
-place.
+**The official result sheet (T9b)** uses the same function: `GET /api/results` and an Excel export
+with one sheet per branch plus "All", named `-draft` until results are published. It's `.xlsx`,
+not CSV, on purpose. Typed string cells in `.xlsx` are never run as formulas, while CSV opened in Excel
+would need the `'` guard the provisioning CSV has.
+
+**Next step this enables.** The office page can switch to the server's number. Fixing issue #5
+(null for "not entered") then becomes a change in one place.
 
 ---
 
