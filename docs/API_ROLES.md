@@ -201,6 +201,23 @@ non-https link (`http:`, `javascript:` and `user:password@` links are refused).
 → `{ "data": { "week": 2, "summary": "…", "link": "…", "completed": 3 } }`, where `completed` is the
 number of weeks with a summary (the same count the office's marks use).
 
+### `GET /me/progress` ✅
+The student's home-page tracker, worked out by the server:
+```json
+{ "success": true, "data": {
+  "steps": [
+    { "key": "record", "label": "Internship record", "status": "done", "detail": "Your internship record is on file.", "dueAt": null },
+    { "key": "group", "label": "Evaluation group", "status": "in_progress", "detail": "Group 2. Examiners are still being assigned.", "dueAt": null },
+    { "key": "dates", "label": "Internship dates", "status": "in_progress", "detail": "You sent your dates; waiting for the office to approve them.", "dueAt": null },
+    { "key": "weeklyReports", "label": "Weekly reports", "status": "in_progress", "count": 3, "of": 8, "detail": "3 of 8 weekly reports submitted.", "dueAt": null },
+    { "key": "documents", "label": "Documents", "status": "attention", "count": 1, "of": 4, "detail": "Sent back by the office: Final report. Fix and submit again.", "dueAt": null },
+    { "key": "results", "label": "Results", "status": "todo", "detail": "Results have not been published yet.", "dueAt": null } ],
+  "summary": { "done": 1, "total": 6 } } }
+```
+Statuses: `done` · `in_progress` (started, or waiting for the office) · `todo` · `attention` (the office
+sent something back; highlight it). `detail` is safe to show as-is. `dueAt` fills in once the office
+sets deadlines (⏳).
+
 ### `GET /me/documents` ✅
 ```json
 { "success": true, "data": {

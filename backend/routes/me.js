@@ -25,6 +25,7 @@ const { DEFAULT_TOTAL_WEEKS, validateWeeklyReport, saveWeekPipeline } = require(
 const { isDocumentKey, labelOf, presentDocuments } = require('../utils/documents');
 const { parseHttpsLink } = require('../utils/links');
 const { computeResults } = require('../utils/finalScore');
+const { buildProgress } = require('../utils/progress');
 
 const router = express.Router();
 
@@ -309,6 +310,30 @@ router.get('/results', requireRole('student'), async (req, res, next) => {
       .findOne({ key: 'default' }).select('weights totalWeeks').lean();
     const { components, finalScore } = computeResults(student, evaluation || {});
     return res.json({ success: true, data: { publishedAt: settings.resultsPublishedAt, components, finalScore } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// GET /api/me/progress (students): what's done, what's next, what needs attention.
+router.get('/progress', requireRole('student'), async (req, res, next) => {
+  try {
+    const student = await resolveOwnRecord(req.user, req.year);
+    if (!student) return noRecordThisYear(res);
+
+    const db = getYearDb(req.year);
+    const [group, request, totalWeeks, settings] = await Promise.all([
+      getGroupModel(db).findOne({ students: student._id }).select('name externalMentor internalMentor').lean(),
+      latestRequest(getChangeRequestModel(db), student._id),
+      totalWeeksFor(db),
+      getYearSettings(req.year),
+    ]);
+    return res.json({
+      success: true,
+      data: buildProgress({
+        student, group, request, totalWeeks, published: Boolean(settings.resultsPublishedAt),
+      }),
+    });
   } catch (error) {
     return next(error);
   }
