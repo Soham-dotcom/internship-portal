@@ -1,6 +1,6 @@
 # Plan: role-wise access for students and evaluators
 
-_Status: **APPROVED by Soham on 2026-10-22.** Building on branch `feature/role-access`; stop at Checkpoint A for review._
+_Status: **APPROVED by Soham on 2026-10-22.** Building on branch `feature/role-access`. **Phase 0–1 done; at Checkpoint A, awaiting review.**_
 
 ## 1. Goal
 
@@ -51,21 +51,21 @@ Sign-in: **username + password** (Soham's choice, 2026-10-15). Students sign in 
 Each task: tests first for logic, backend `npm test` green, and at checkpoints the `CI=true` frontend build plus a run of the real app on a throwaway local replica set. Work happens on branch `feature/role-access`; nothing is pushed or applied to production without Soham's OK.
 
 ### Phase 0: Contract
-- [ ] **T0: API contract** `docs/API_ROLES.md`: every new endpoint, its role, request/response shape and error codes (401/403/404/409/422/423). Sent to the frontend team first. *(S, 1 file)*
+- [x] **T0: API contract** `docs/API_ROLES.md`: every new endpoint, its role, request/response shape and error codes (401/403/404/409/422/423). Sent to the frontend team first. *(S, 1 file)*
 
 ### Phase 1: Foundation (security first)
-- [ ] **T1: Roles + default-deny gate (R1).** Role enum; auth keeps the real role; gate in `server.js`.
+- [x] **T1: Roles + default-deny gate (R1).** Role enum; auth keeps the real role; gate in `server.js`.
   *Accept:* a student token gets 403 on **every** existing router (test iterates the router list); staff/admin behaviour unchanged (all 192 existing tests pass). *(M: User.js, auth.js, server.js, tests)*
-- [ ] **T2: Account link + `GET /api/me` (R3).** Returns role, name, year and linked summary; 404-style "no record in this year" when the link resolves to nothing.
+- [x] **T2: Account link + `GET /api/me` (R3).** Returns role, name, year and linked summary; 404-style "no record in this year" when the link resolves to nothing.
   *Accept:* student and evaluator resolve to the right record; a disabled account gets 401. *(M)*
-- [ ] **T3: Bulk provisioning (R4).** `POST /api/users/provision { kind: students|internal|external }` (admin) creates missing accounts and returns a one-time CSV of username + temporary password; audited without passwords; idempotent.
+- [x] **T3: Bulk provisioning (R4).** `POST /api/users/provision { kind: students|internal|external }` (admin) creates missing accounts and returns a one-time CSV of username + temporary password; audited without passwords; idempotent.
   *Accept:* re-run creates 0 duplicates; a student without a UID or an evaluator without an email is reported, not invented. *(M)*
-- [ ] **T4: First-login password change (R5) + login limiter by IP+username (R7).**
+- [x] **T4: First-login password change (R5) + login limiter by IP+username (R7).** Also: the general API limiter is now per signed-in account (it was 1,000 per IP, which a campus NAT would have exhausted), change-password is limited per account, `year` is optional at sign-in, and email usernames match in any case.
   *Accept:* with `mustChangePassword`, everything except change-password/logout/me returns 403 `PASSWORD_CHANGE_REQUIRED`; campus-NAT test: 10 failures for user A don't block user B. *(S–M)*
-- [ ] **T5: Forgot / reset password by email (R6).** `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`.
+- [x] **T5: Forgot / reset password by email (R6).** `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`.
   *Accept:* identical response for real and unknown accounts; token single-use, expires in 30 min, only its hash is stored; reset kills old sessions. Mail sent through the existing SMTP fallback (tests use a stub transport). *(M)*
 
-**Checkpoint A:** all tests green; security review of T1–T5 (`security-and-hardening` checklist); show Soham.
+**Checkpoint A (2026-10-22):** ✅ 271 backend tests green · ✅ the real `server.js` walked end to end on a throwaway database (26/26 checks) · ✅ security review of the diff (no defects; accepted gaps listed in `ARCHITECTURE.md` §7) · ⏳ review with Soham.
 
 ### Phase 2: Student
 - [ ] **T6: `GET /api/me/internship`.** Own record (marks removed unless published), group name, examiner names and emails. *(S)*

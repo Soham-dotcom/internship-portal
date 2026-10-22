@@ -10,7 +10,10 @@ to run each 8th-semester internship cycle:
 5. **Collect marks** from six evaluation spreadsheets and show a weighted final score per student.
 6. **Analyse** placements by company, branch and internship type.
 
-Office staff are the only users. Students and mentors are data, not accounts.
+Office staff run the portal. Students, internal examiners and external evaluators are being given
+self-service accounts (their own record or their own groups only), on branch `feature/role-access`:
+see [docs/ROLE_ACCESS_PLAN.md](docs/ROLE_ACCESS_PLAN.md) and the API contract
+[docs/API_ROLES.md](docs/API_ROLES.md).
 
 ## Tech stack
 
@@ -19,7 +22,7 @@ Office staff are the only users. Students and mentors are data, not accounts.
 | Frontend | React 19 (Create React App), React Router, Tailwind CSS, Recharts, axios: hosted on **Vercel** |
 | Backend | Node.js, Express 4, Mongoose 7, multer, nodemailer, SheetJS: hosted on **Render** |
 | Database | MongoDB Atlas: one database per academic year plus a shared one |
-| Auth | bcrypt + JWT, roles `admin` / `staff`, account checked on every request |
+| Auth | bcrypt + JWT, account checked on every request. Office roles `admin` / `staff`; self-service roles `student` / `internal_examiner` / `external_evaluator` |
 | Tests | Jest + supertest + mongodb-memory-server |
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Why it is built this way:
@@ -30,6 +33,12 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Why it is built this way:
 - **Roles:** `admin` can do everything. `staff` cannot bulk-delete, change evaluation weights or
   store mail credentials. Enforced by the server, not just hidden in the UI.
 - **Sessions:** disabling, demoting or logging out takes effect on the next request.
+- **Self-service roles** (students, examiners, evaluators) reach `/api/me` and nothing else: one
+  default-deny gate, tested against every office route. Their accounts are bulk-provisioned with
+  one-time temporary passwords that must be changed at first sign-in; "forgot password" sends a
+  single-use, 30-minute email link.
+- **Rate limits** are per account, not per IP, so hundreds of students on one campus network don't
+  block each other.
 - **Marks:** edited only through validated endpoints (range-checked). Every single-student change
   is logged with its old and new value.
 - **Audit log:** destructive and sensitive actions are recorded in `spit-common.auditlogs`.
@@ -122,3 +131,5 @@ compromised: [docs/RUNBOOK.md](docs/RUNBOOK.md).
 | [docs/PROGRESS.md](docs/PROGRESS.md) | Dated log of what was built and tested |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operating procedures |
 | [docs/INTERVIEW_PREP.md](docs/INTERVIEW_PREP.md) | Likely interview questions with answers |
+| [docs/ROLE_ACCESS_PLAN.md](docs/ROLE_ACCESS_PLAN.md) | Plan for student and evaluator accounts, with status |
+| [docs/API_ROLES.md](docs/API_ROLES.md) | API contract for the student and evaluator pages |

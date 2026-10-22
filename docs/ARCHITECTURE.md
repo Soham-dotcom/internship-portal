@@ -1,6 +1,6 @@
 # Architecture — SPIT Internship Management & Evaluation Portal
 
-_Last verified against the code: 2026-10-09._
+_Last verified against the code: 2026-10-22 (branch `feature/role-access`)._
 
 ## 1. What it is, and who uses it
 
@@ -16,8 +16,10 @@ uses to run the 8th-semester internship cycle each academic year:
    final report, external marks, external viva, internal viva).
 6. **Compute and report**: show a weighted final score per student, plus company/branch analytics.
 
-**Users today:** 2 office staff, who share **one** admin login. Students and mentors **never log in**.
-They exist only as data.
+**Users today:** 2 office staff (roles `admin` and `staff`). Students and mentors are data.
+**Being added (branch `feature/role-access`, plan `ROLE_ACCESS_PLAN.md`):** students, internal
+examiners and external evaluators get accounts with **self-service** access to their own record or
+their own groups only. Phase 1, accounts and sign-in, is built; their pages come next.
 
 ## 2. Tech stack
 
@@ -26,9 +28,9 @@ They exist only as data.
 | Frontend | React 19 (Create React App), React Router 7, Tailwind 3, Recharts, axios, SheetJS `xlsx` |
 | Backend | Node + Express 4, Mongoose 7, multer (in-memory uploads), nodemailer, SheetJS `xlsx` |
 | Database | MongoDB Atlas |
-| Auth | bcrypt password hash + JWT (12 h) in `localStorage`; account re-checked on every request |
+| Auth | bcrypt password hash + JWT (12 h) in `localStorage`; account re-checked on every request; five roles, self-service roles confined to `/api/me` by one gate |
 | Hosting | Frontend on Vercel, backend on Render (free tier, so it cold-starts) |
-| Tests | Jest + supertest + mongodb-memory-server: 192 backend unit + integration tests; 13 frontend unit tests; all run in CI on every push |
+| Tests | Jest + supertest + mongodb-memory-server: 271 backend unit + integration tests; 13 frontend unit tests; all run in CI on every push |
 | Backups | Nightly encrypted dump via GitHub Actions (`backend/scripts/backup.js`), 30-day retention |
 | Data rules | MongoDB `$jsonSchema` validation on `internships` (`backend/db/validators.js`), applied with `npm run schema-validation -- --apply` |
 
@@ -45,8 +47,8 @@ flowchart LR
   end
 
   subgraph API["Express API (Render)"]
-    MW["helmet → CORS → body limits → apiLimiter<br/>→ DB-ready check → authRequired → requireYearAccess"]
-    Routes["routes/: internships, upload, groups, mentors,<br/>send-mail, mail-draft, analytics,<br/>evaluation-settings, sender-emails, auth"]
+    MW["helmet → CORS → body limits → apiLimiter (per account)<br/>→ DB-ready check → authRequired → requirePasswordChanged<br/>→ requireYearAccess → restrictSelfService → enforceYearLock"]
+    Routes["routes/index.js mounts: /me (self-service)<br/>+ office routers: internships, upload, groups, mentors,<br/>send-mail, mail-draft, analytics, users, audit-logs, ..."]
     Audit["audit() middleware<br/>(fire-and-forget)"]
     MW --> Routes
     Routes --> Audit
@@ -82,7 +84,7 @@ data lives in `spit-common`.
 | `importbatches` | year | one per applied student import: inserted ids + every changed field (old/new) — powers "Undo last import" | Contains changed values |
 | `yearsettings` | year | year lock + locked marks components (who/when/why) | Integrity-critical |
 | `evaluationsettings` | year | `totalWeeks` + six weights | Integrity-critical (drives every final mark) |
-| `users` | common | username, bcrypt hash, `role` (admin/staff), `allowedYears`, lockout counters | Credentials |
+| `users` | common | username, bcrypt hash, `role` (admin/staff/student/internal_examiner/external_evaluator), `allowedYears`, lockout counters, `link` (student UID or evaluator email), `mustChangePassword`, `passwordReset` (SHA-256 of a reset token + expiry) | Credentials |
 | `senderemails` | common | sender address + **AES-256-GCM encrypted** SMTP app password | Secret |
 | `auditlogs` | common | who did what, when, from which IP; small PII-free details | Low |
 
@@ -99,12 +101,28 @@ There are **three** links, and they can drift apart:
 
 ## 5. Key flows
 
-**Login.** `POST /api/auth/login {username, password, year}` → user lookup in `spit-common` →
-lockout check (8 failures → 15 min) → bcrypt compare → the server checks the year against the
-user's `allowedYears` → JWT `{sub, username, role, year, allowedYears, tv}`. Switching year means
-logging in again. On **every** request `authRequired` re-reads the user: a missing or disabled
-account, or a `tv` that no longer matches `tokenVersion`, gets 401. Role and years come from the
-database, not the token. `POST /api/auth/logout` increments `tokenVersion`.
+**Login.** `POST /api/auth/login {username, password, year?}` → user lookup in `spit-common` (exact
+username, then lower-case for email usernames) → lockout check (8 failures → 15 min) → bcrypt
+compare → year checked against the user's `allowedYears` (no year sent → the latest allowed) →
+JWT `{sub, username, role, year, allowedYears, tv}` plus `mustChangePassword` in the response.
+Switching year means logging in again. On **every** request `authRequired` re-reads the user: a
+missing or disabled account, an unknown role, or a `tv` that no longer matches `tokenVersion`
+gets 401. Role and years come from the database, not the token. `POST /api/auth/logout`
+increments `tokenVersion`.
+
+**Self-service accounts (students, examiners, evaluators).**
+- *Provisioning:* an admin runs `POST /api/users/provision {kind}` for the selected year. A pure
+  planner (`utils/provisioning.js`) decides who gets an account; all accounts are written in one
+  transaction, each with a random temporary password returned once as CSV.
+- *First sign-in:* while `mustChangePassword` is set, the token opens `GET /api/me` only. Changing
+  the password clears it and ends the session.
+- *Every request:* the gate `restrictSelfService` lets these roles reach `/api/me/*` and nothing
+  else. `/api/me` endpoints never take another person's id: `utils/selfService.js` resolves the
+  caller's own record from `req.user.link` in the year's database.
+- *Forgot password:* `POST /api/auth/forgot-password` answers the same 200 at once, then (in the
+  background) stores the SHA-256 of a fresh 256-bit token and emails a 30-minute, single-use link
+  built from `FRONTEND_URL`. `POST /api/auth/reset-password` claims the token atomically with
+  the new password and ends all sessions.
 
 **Student import (preview → apply → undo).** The browser parses the sheet and sends only cells
 that have values. `POST /api/upload/import` with `dryRun: true` returns a plan (new / changed with
@@ -145,6 +163,13 @@ first (unless `--drop` + explicit flag). See `docs/RUNBOOK.md`.
 ## 6. Security model (current)
 
 - Every `/api` route past `/api/auth` requires a JWT and a permitted year.
+- **Roles:** office (`admin`, `staff`) and self-service (`student`, `internal_examiner`,
+  `external_evaluator`). One gate (`restrictSelfService`, mounted once in `routes/index.js`)
+  confines self-service roles to `/api/me`; a test loops over every office router for each role.
+- **Temporary passwords** (provisioned or admin-reset) must be changed before anything else works.
+- **Rate limits are keyed by account, not campus IP** (`middleware/rateLimit.js`): sign-in per IP +
+  username with a per-IP ceiling; the general API per signed-in account; change-password per
+  account; forgot-password per account and per network.
 - Accounts are managed in the portal (*Users*, admin only); anyone can change their own password
   (*My Account*). Password rules: 12–128 characters, not containing the username.
 - Two roles. Only `admin` may: clear all groups, delete all mentors, change evaluation weights,
@@ -165,6 +190,12 @@ first (unless `--drop` + explicit flag). See `docs/RUNBOOK.md`.
   advisories in 0.18.5 cleared).
 
 ## 7. Known issues (review of 2026-10-04, updated 2026-10-09)
+
+Accepted gaps found in the 2026-10-22 review (low risk, recorded so nobody rediscovers them):
+sign-in answers faster for an unknown username than a known one (no bcrypt) and reports
+"disabled"/"locked" before checking the password, so account existence can be inferred (student
+UIDs are guessable anyway); refused probes are audited per request, so a hostile student could
+inflate the audit log (capped by the per-account API limit; retention is plan item C5).
 
 Also fixed 2026-10-09: the evaluator directory crashed as the first page after a restart (`MissingSchemaError`); `getGroupModel` now registers the models it references.
 

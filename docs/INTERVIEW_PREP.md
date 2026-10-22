@@ -167,6 +167,64 @@ state, so I widened the rule instead of changing the data.
 SheetJS stopped publishing to npm, so I installed the fixed version from its official CDN, pinned by
 an integrity hash in the lockfile, then re-tested every Excel path with real files.
 
+## Opening the portal to students and evaluators
+
+**Q: You added student logins. What was the riskiest part?**
+Something that was already in the code. The auth middleware mapped every non-admin role to
+`staff`, and the office routes only checked "signed in". A student account added the obvious way
+would have read every student's phone number, salary and marks. So the first thing I built was a
+default-deny gate, with a test proving a student gets 403 on every office route, before any
+student feature existed.
+
+**Q: How does the gate work, and why not check roles in each route?**
+One middleware, mounted once after authentication: office roles pass; students and evaluators may
+only reach `/api/me`. There are about 40 office routes, and a per-route check is one forgotten line
+from a data leak. The test loops over the actual router list, so a router added next year is
+covered without anyone writing a new test.
+
+**Q: How do you stop a student reading another student's record (IDOR)?**
+Self-service endpoints never take a person's id. Everything is under `/api/me`, and the server
+works out whose record it is from the signed-in account, which is linked to the student's UID.
+There's no id in the URL to change.
+
+**Q: How do 400 students get accounts?**
+An admin provisions a whole year in one call. Each account gets a random 16-character temporary
+password, returned once as a CSV and never stored, and it must be changed at first sign-in. It's
+idempotent (re-running only adds who's missing) and all-or-nothing (one transaction), so it never
+leaves accounts whose passwords nobody saw.
+
+**Q: You hash temporary passwords with bcrypt cost 6. Isn't that weak?**
+No. bcrypt's slowness defends *human-chosen* passwords against guessing. A random 16-character
+password from a 55-symbol alphabet has about 92 bits of entropy, which can't be guessed at any
+hashing speed. I measured it: 410 hashes took about 146 s at cost 12, past the 60 s request
+timeout on our free server, and 1.8 s at cost 6. The password a person *chooses* still uses cost 12.
+
+**Q: Anything about rate limiting that surprised you?**
+Campus NAT. Hundreds of students share a few public IPs, so our per-IP limits were about to block
+everyone at once. The API limit of 1,000 requests per IP would have been used up by a single lab.
+Limits are now keyed by account: per username at sign-in (with a high per-IP ceiling against
+password spraying), and per verified token for the API. A forged token counts as anonymous, so
+it can't buy a fresh allowance.
+
+**Q: Walk me through your "forgot password" design.**
+- Same answer, sent *before* the lookup, so neither the message nor the timing reveals who has
+  an account.
+- A 256-bit token: only its SHA-256 hash is stored, it expires in 30 minutes and works once. The
+  claim is atomic with the password change, so two racing requests can't both succeed.
+- The link's address comes from config, never the request's Host header, so a forged host can't
+  point the email at an attacker's site.
+- A reset ends every session.
+
+**Q: Why SHA-256 for reset tokens but bcrypt for passwords?**
+Passwords are low-entropy and must resist guessing, so they need a slow hash. A reset token is
+256 random bits, so there's nothing to guess, and a fast deterministic hash lets the server find
+the account by it.
+
+**Q: What's CSV injection, and where did it matter?**
+A cell starting with `=` is run as a formula when the file is opened in Excel. Names in our CSVs
+come from imported sheets, so a name like `=HYPERLINK(...)` could run on the office PC. Cells
+starting with `= + - @` are prefixed with `'`.
+
 ## Failure cases and scaling
 
 **Q: What happens if the database goes down?**

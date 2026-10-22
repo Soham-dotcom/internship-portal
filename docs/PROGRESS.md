@@ -2,6 +2,59 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-10-22: Role access, Phase 0–1 (accounts for students and evaluators)
+
+Plan: `ROLE_ACCESS_PLAN.md` (approved today). Contract for the frontend team: `API_ROLES.md`.
+Branch `feature/role-access`, not pushed.
+
+**Built**
+- **T0 API contract** for every new endpoint: roles, shapes, error codes.
+- **T1 Roles + default-deny gate:** `student`, `internal_examiner`, `external_evaluator`. Self-service
+  roles reach `/api/me` only (403 `FORBIDDEN`, audited). Route mounting moved to `routes/index.js`.
+- **T2 `GET /api/me`** and the account → record link (student UID / evaluator email, per year).
+- **T3 Bulk provisioning** (`POST /api/users/provision`): one-time CSV of temporary passwords,
+  idempotent, all-or-nothing, re-issue for a lost CSV.
+- **T4 First sign-in:** temporary passwords (provisioned or admin-reset) must be changed before
+  anything else works. **Rate limits keyed by account, not campus IP.** Optional `year` at sign-in;
+  email usernames match in any case.
+- **T5 Forgot / reset password by email:** single-use 30-minute links, only the token hash stored,
+  no account enumeration, reset ends all sessions.
+
+**Tested**
+- Backend: **271 tests** in 29 suites (79 new). The gate test loops over every office router for
+  all three new roles, for reads and writes, so a router added later is covered automatically.
+- **The real `server.js` process, end to end** on a throwaway in-memory replica set (26/26 checks):
+  - provision → temporary sign-in → only `/me` works → change password → old session dead
+  - student refused five office areas and a write
+  - evaluator signs in typing the email in another case
+  - forgot-password answers identically for real and unknown accounts
+  - 11th failed sign-in for one username → 429, while the next person on the same IP still signs in
+  - refused probes and reset outcomes are audited; provisioning is audited without passwords
+  - the server log holds no student email
+- Measured: hashing 410 temporary passwords at bcrypt cost 12 ≈ 146 s, cost 8 ≈ 8.5 s, cost 6 ≈ 1.8 s
+  (laptop). This is why temporary passwords use cost 6 (see DECISIONS).
+
+**Bugs and risks found before they shipped**
+- **Every non-admin role was treated as staff** in the auth middleware. Any new role would have
+  had full office access. Fixed first (T1); unknown roles now fail closed.
+- **The general API limit (1,000 per 15 min per IP) would have blocked the whole campus**: 400
+  students behind one NAT address. Now per signed-in account.
+- **Change-password shared the per-IP login limiter**: 10 wrong passwords anywhere on campus would
+  have blocked every student's first sign-in. Now per account.
+- **The admin Users form accepted any role in the list**, which now includes `student`, and could
+  have promoted a student account to admin. Office roles only, and self-service accounts can't be
+  promoted (tests).
+- **Provisioning at bcrypt cost 12 would have exceeded the 60 s request timeout** on Render's free
+  tier (measured above).
+- My own test design: the strict per-account forgot-password limit (3 an hour) carried state
+  between tests that reused one account, so each test now uses its own.
+
+**Noticed, not acted on**
+- Sign-in answers faster for an unknown username than a known one (no bcrypt), and says
+  "disabled" before checking the password. Both predate this work; student UIDs are guessable
+  anyway, so the gain to an attacker is small.
+- `GET /api/users` now lists every student account too; filtering and pagination are T16.
+
 ## 2026-10-09: Phase 5: hardening the rest
 
 **Built** (skipped on request: concurrent-edit protection, cookie sessions / 2FA, mobile layout)

@@ -68,6 +68,37 @@ account, or reset a password. Anyone changes their own password under *My Accoun
 - You can't demote or disable your own account, and the portal always keeps one active admin.
 - Changes apply on the user's **next request**. Disabling and password resets sign them out everywhere.
 
+### Students and evaluators (onboarding a year)
+
+_Available on branch `feature/role-access`; the office pages for it arrive in a later phase.
+Until then an admin calls the API (`POST /api/users/provision`, see `API_ROLES.md` section 5)._
+
+1. **Import first.** Accounts are made from the year's records: students from the imported sheet
+   (they need a UID), evaluators from the mentor lists (they need an email).
+2. **Take a backup**, then provision, as an admin with that year selected: `kind` = `students`, then
+   `internal`, then `external`.
+3. **Download the CSV immediately.** It holds each username and temporary password, is shown
+   once, and is never stored. Keep it off shared drives and delete it once handed out.
+4. **Read the `problems` list** (people who got no account: no UID, no email, or a clashing
+   username) and the `warnings` (no email on record, so "forgot password" can't reach them).
+   Fix the records and run provisioning again; it only adds who is missing.
+5. **Hand out credentials** privately. Usernames: students = UID, evaluators = their email.
+   Everyone must choose a new password at first sign-in.
+6. **Stagger first sign-ins** (for example one branch per session): more than about 300 failed
+   sign-ins from one network in 15 minutes trips the per-network limit for everyone on it.
+
+**Lost the CSV?** Provision again with `"reissueUnused": true`: accounts that have never signed in
+get new temporary passwords (the old ones stop working); accounts already in use are untouched.
+
+**Someone forgot their password:** they use "Forgot password" (needs an email on their account and
+the mail settings below). Otherwise an admin resets it on the Users page and hands it over; they
+must change it at their next sign-in.
+
+**Mail settings for reset links** (Render environment): `SMTP_*` (or `SMTP_SERVICE` + user + app
+password), `MAIL_FROM`, and `FRONTEND_URL` (the links point there). Whether each reset email went
+out is in the Audit Log under `auth.password-reset-email` (`sent`, `no-email`, `no-account`,
+`disabled`, `failed`).
+
 **From a terminal (only if nobody can sign in as admin):**
 
 | Task | Command |
