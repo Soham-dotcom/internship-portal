@@ -131,13 +131,13 @@ not an error. Office accounts get `record: null`.
 
 ## 3. Student (`role: student`)
 
-### `GET /me/internship` ⏳
+### `GET /me/internship` ✅
 ```json
 { "success": true, "data": {
   "student": {
     "uid": "2022300001", "name": "Asha Patil", "email": "…", "phone": "…", "branch": "COMPS",
     "companyName": "…", "internshipTitle": "…", "internshipType": "Off-Campus",
-    "companyLocation": "…", "documentLink": "…", "startDate": null, "endDate": null },
+    "companyLocation": "…", "startDate": null, "endDate": null },
   "group": { "name": "Group 7" },
   "examiners": {
     "internal": { "name": "Prof. …", "email": "…" },
@@ -148,10 +148,13 @@ not an error. Office accounts get `record: null`.
   "pendingChange": null,
   "locked": false } }
 ```
-- `group` and either examiner may be `null` (not assigned yet).
-- Marks are **not** included here; see `/me/results`.
+- `group` and either examiner may be `null` (not assigned yet). The group comes from the group's
+  real member list.
+- Marks, stipend/CTC and examiners' phone numbers are **not** included. Marks: see `/me/results`.
+  The offer-letter link: see the document checklist.
 - `locked: true` → the year is locked; render read-only.
-- 404 `NO_RECORD_THIS_YEAR`.
+- 404 `NO_RECORD_THIS_YEAR` (no record this year, or the student is in the Recycle Bin).
+- Students only: 403 `FORBIDDEN` for any other role.
 
 ### `PATCH /me/internship` ⏳ (revised: office approval)
 Send only the fields being changed:
