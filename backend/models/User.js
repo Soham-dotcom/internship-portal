@@ -45,6 +45,10 @@ const userSchema = new mongoose.Schema({
     email: { type: String, default: undefined, lowercase: true, trim: true },
   },
 
+  // Set on provisioned accounts: the temporary password the office handed out must
+  // be replaced at first sign-in. Cleared by change-password / reset-password.
+  mustChangePassword: { type: Boolean, default: false },
+
   // Per-account brute-force protection. The IP rate limiter alone cannot stop an
   // attacker who rotates addresses against a single known username.
   failedLoginAttempts: { type: Number, default: 0 },

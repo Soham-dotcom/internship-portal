@@ -11,12 +11,18 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
-const { getSharedDb } = require('../db/connection');
+const { getSharedDb, getYearDb, withTransaction } = require('../db/connection');
 const { getUserModel, OFFICE_ROLES } = require('../models/User');
 const { requireRole } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { parseYears } = require('../config/years');
 const { checkPassword, BCRYPT_ROUNDS } = require('../utils/password');
+const { getInternshipModel } = require('../models/Internship');
+const { getMentorModel } = require('../models/Mentor');
+const { getInternalMentorModel } = require('../models/InternalMentor');
+const {
+  KINDS, planAccounts, generateTemporaryPassword, toCredentialsCsv,
+} = require('../utils/provisioning');
 
 const router = express.Router();
 router.use(requireRole('admin'));
@@ -187,6 +193,117 @@ router.post('/:id/reset-password', audit('users.reset-password', (req, res) => r
     res.locals.auditDetails = { userId: String(user._id), username: user.username };
     return res.json({ success: true, message: `Password reset for "${user.username}". They have been signed out everywhere.` });
   } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * Temporary passwords are 16 random characters (about 92 bits), so the bcrypt cost
+ * protects nothing extra: its slowness exists to slow down guessing of
+ * human-chosen passwords, and a 92-bit random secret can't be guessed at any speed.
+ * Measured for 410 accounts on a laptop: cost 12 ≈ 146 s, cost 8 ≈ 8.5 s,
+ * cost 6 ≈ 1.8 s. Render's free tier has about a tenth of a CPU, so only cost 6
+ * stays safely inside the 60 s request timeout. Passwords people choose later still
+ * use BCRYPT_ROUNDS (12).
+ */
+const TEMP_PASSWORD_ROUNDS = 6;
+
+const peopleFor = (kind, year) => {
+  const db = getYearDb(year);
+  if (kind === 'students') return getInternshipModel(db).find({}).select('uid name email').lean();
+  const Model = kind === 'internal' ? getInternalMentorModel(db) : getMentorModel(db);
+  return Model.find({}).select('name email').lean();
+};
+
+/**
+ * POST /api/users/provision  { kind: students|internal|external, reissueUnused? }
+ *
+ * Creates accounts for everyone in the selected year who lacks one, each with a
+ * random temporary password that must be changed at first sign-in. The passwords
+ * are returned once, as CSV, and never stored. Safe to re-run. Contract:
+ * docs/API_ROLES.md section 5.
+ */
+router.post('/provision', audit('users.provision', (req, res) => ({
+  kind: String(req.body?.kind || ''),
+  ...(res.locals.provisionSummary || {}),
+})), async (req, res, next) => {
+  try {
+    const { kind, reissueUnused = false } = req.body || {};
+    if (!Object.hasOwn(KINDS, String(kind))) {
+      return res.status(400).json({
+        success: false, code: 'VALIDATION_FAILED', message: 'kind must be one of: students, internal, external.',
+      });
+    }
+    const year = String(req.year);
+
+    const people = await peopleFor(kind, year);
+    const existing = await model().find({ username: { $exists: true } })
+      .select('username role link allowedYears mustChangePassword tokenVersion').lean();
+    const existingByUsername = new Map(existing.map((u) => [String(u.username).toLowerCase(), u]));
+    const plan = planAccounts({
+      kind, year, people, existingByUsername, reissueUnused: reissueUnused === true,
+    });
+
+    const credentials = [];
+    const issue = async (account) => {
+      const password = generateTemporaryPassword();
+      credentials.push({ username: account.username, password, name: account.name || '', email: account.email || '' });
+      return bcrypt.hash(password, TEMP_PASSWORD_ROUNDS);
+    };
+    const newAccounts = [];
+    for (const account of plan.toCreate) {
+      // eslint-disable-next-line no-await-in-loop
+      newAccounts.push({ ...account, passwordHash: await issue(account), mustChangePassword: true, status: 'active' });
+    }
+    const reissued = [];
+    for (const account of plan.toReissue) {
+      // eslint-disable-next-line no-await-in-loop
+      reissued.push({ _id: account._id, passwordHash: await issue(account) });
+    }
+
+    // All or nothing: a half-finished run would leave accounts whose passwords
+    // nobody ever saw.
+    await withTransaction(async (session) => {
+      if (newAccounts.length) await model().insertMany(newAccounts, { session });
+      if (plan.toAddYear.length) {
+        await model().updateMany({ _id: { $in: plan.toAddYear } }, { $addToSet: { allowedYears: year } }, { session });
+      }
+      if (reissued.length) {
+        await model().bulkWrite(reissued.map(({ _id, passwordHash }) => ({
+          updateOne: {
+            filter: { _id },
+            // A new temporary password ends any session the old one started.
+            update: { $set: { passwordHash, mustChangePassword: true }, $inc: { tokenVersion: 1 } },
+          },
+        })), { session });
+      }
+    });
+
+    const summary = {
+      created: newAccounts.length,
+      alreadyHad: plan.alreadyHad,
+      yearAdded: plan.toAddYear.length,
+      reissued: reissued.length,
+      problems: plan.problems,
+      warnings: plan.warnings,
+    };
+    res.locals.provisionSummary = {
+      created: summary.created,
+      alreadyHad: summary.alreadyHad,
+      yearAdded: summary.yearAdded,
+      reissued: summary.reissued,
+      problems: summary.problems.length,
+      warnings: summary.warnings.length,
+    };
+    // The body carries passwords: no browser or proxy may keep a copy.
+    res.set('Cache-Control', 'no-store');
+    return res.json({ success: true, data: { ...summary, credentialsCsv: toCredentialsCsv(credentials) } });
+  } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false, message: 'Accounts were being created by someone else at the same moment. Run it again.',
+      });
+    }
     return next(error);
   }
 });

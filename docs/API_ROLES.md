@@ -208,21 +208,29 @@ Only the caller's `components`; blank or missing means "leave unchanged".
 
 ## 5. Office additions (`admin` unless stated)
 
-### `POST /users/provision` ⏳
+### `POST /users/provision` ✅
 ```json
-{ "kind": "students" }
+{ "kind": "students", "reissueUnused": false }
 ```
 `kind`: `students` | `internal` | `external`. Creates accounts for everyone in the selected year
-who doesn't have one yet.
+who doesn't have one yet: students get username = UID, evaluators username = email (lower-case).
 ```json
 { "success": true, "data": {
-  "created": 405, "alreadyHad": 3,
+  "created": 405, "alreadyHad": 3, "yearAdded": 0, "reissued": 0,
   "problems": [ { "name": "…", "reason": "No UID in the record" } ],
+  "warnings": [ { "name": "…", "username": "…", "reason": "No email on record, so \"forgot password\" cannot reach them" } ],
   "credentialsCsv": "username,temporaryPassword,name,email\n…" } }
 ```
-**`credentialsCsv` is returned once and never stored.** Offer it as a download immediately; it
-can't be fetched again. Re-running is safe: it only adds people without an account. Each new
-account must change its password at first sign-in.
+- **`credentialsCsv` is returned once and never stored** (sent with `Cache-Control: no-store`).
+  Offer it as a download straight away; it can't be fetched again.
+- `problems`: people who did **not** get an account (missing UID or email, or the username already
+  belongs to a different account). `warnings`: accounts created with a caveat.
+- Re-running is safe: it only adds people without an account, and adds the year to returning
+  evaluators (`yearAdded`).
+- **Lost the CSV?** Run again with `"reissueUnused": true`. Accounts that have never signed in get
+  new temporary passwords (their old ones stop working); accounts already in use are untouched.
+- 400 `VALIDATION_FAILED` for an unknown `kind`. 409 if two admins run it at the same moment
+  (run it again).
 
 ### `GET /users?role=student&search=&page=1` ⏳ (extended)
 The existing list, now filterable by `role` and paginated (`page`, 50 per page). Office accounts are

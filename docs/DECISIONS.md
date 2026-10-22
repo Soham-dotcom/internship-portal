@@ -5,6 +5,40 @@ Newest first.
 
 ---
 
+## 2026-10-22: Bulk provisioning with one-time temporary passwords
+
+**What.** `POST /api/users/provision { kind }` (admin) creates an account for every student,
+internal examiner or external evaluator in the selected year who lacks one. Each gets a random
+16-character temporary password and `mustChangePassword: true`. The passwords come back once as
+CSV and are never stored. A pure, unit-tested planner (`utils/provisioning.js`) decides who gets
+what; the route hashes and writes **all accounts in one transaction**.
+
+**Rules.**
+- Idempotent: re-running only adds people without an account. Returning evaluators keep one
+  account and gain the new year.
+- Never takes over an existing account, office or otherwise; a clash is reported as a problem.
+  Usernames are compared case-insensitively, so `Prof@x.com` and `prof@x.com` are one person.
+- Lost CSV: `reissueUnused: true` re-issues passwords only for accounts that never signed in,
+  and bumps their `tokenVersion`.
+- CSV cells starting with `= + - @` are prefixed with `'`, so a name like `=HYPERLINK(...)` from
+  an imported sheet can't run as a formula when the office opens the file in Excel (CSV injection).
+
+**Why bcrypt cost 6 for temporary passwords (measured).** bcrypt is slow on purpose, to slow down
+guessing of *human-chosen* passwords. A 16-character random password from a 55-symbol alphabet
+has about 92 bits of entropy, which can't be guessed at any hashing speed. Hashing 410 accounts
+on a laptop took about 146 s at cost 12, 8.5 s at cost 8 and 1.8 s at cost 6. Render's free tier
+has about a tenth of a CPU, and the frontend timeout is 60 s, so cost 6 it is. Every password a
+person *chooses* (first sign-in, reset) still uses cost 12.
+
+**Why a transaction.** A run that stopped halfway would leave accounts whose temporary passwords
+nobody ever saw.
+
+**Rejected.** *Emailing each person their password* (Soham's call: Gmail sending limits, and
+passwords would sit in mailboxes). *Self-registration by UID* (anyone knowing a classmate's UID
+could claim their account).
+
+---
+
 ## 2026-10-22: Students and evaluators get logins, behind a default-deny gate
 
 **Context.** Soham decided to open the portal to students, internal examiners and external
