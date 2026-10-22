@@ -15,6 +15,10 @@ const { getYearDb } = require('../db/connection');
 const { getGroupModel } = require('../models/Group');
 const { getMentorModel } = require('../models/Mentor');
 const { getInternalMentorModel } = require('../models/InternalMentor');
+const { getInternshipModel } = require('../models/Internship');
+const { getChangeRequestModel } = require('../models/ChangeRequest');
+const { audit } = require('../middleware/audit');
+const { validateStudentEdit, mergePending, sameValue } = require('../utils/changeRequests');
 
 const router = express.Router();
 
@@ -34,6 +38,53 @@ const EDITABLE_FIELDS = {
 
 const pick = (doc, fields) => Object.fromEntries(fields.map((field) => [field, doc[field] ?? null]));
 const contactOf = (person) => (person ? { name: person.name || '', email: person.email || '' } : null);
+
+// The student's view of their latest change request: what they asked, its status,
+// and the office's note if it was rejected. Approved requests have nothing left to show.
+const presentRequestToStudent = (request) => {
+  if (!request || request.status === 'approved') return null;
+  return {
+    status: request.status,
+    submittedAt: request.submittedAt,
+    fields: request.fields,
+    ...(request.status === 'rejected' ? { note: request.note, decidedAt: request.decidedAt } : {}),
+  };
+};
+
+const latestRequest = (ChangeRequest, studentId) => ChangeRequest.findOne({ studentId })
+  .sort({ submittedAt: -1, _id: -1 }).lean();
+
+/**
+ * Adds requested values to the student's open request, creating one if needed.
+ * Returns nothing useful: callers re-read the latest request. The partial unique
+ * index allows one open request per student, so a racing duplicate is folded in.
+ */
+const saveChangeRequest = async (ChangeRequest, { student, open, requested, by }) => {
+  const fields = mergePending(open?.fields, requested, student);
+  if (!Object.keys(fields).length) {
+    if (open) await ChangeRequest.deleteOne({ _id: open._id, status: 'pending' }); // all withdrawn
+    return;
+  }
+  if (open) {
+    const updated = await ChangeRequest.updateOne(
+      { _id: open._id, status: 'pending' },
+      { $set: { fields, submittedAt: new Date(), submittedBy: by } },
+    );
+    if (updated.matchedCount === 1) return;
+    // The office decided it a moment ago: start a fresh request instead.
+    await saveChangeRequest(ChangeRequest, { student, open: null, requested, by });
+    return;
+  }
+  try {
+    await ChangeRequest.create({
+      studentId: student._id, uid: student.uid, studentName: student.name || '', fields, submittedBy: by,
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    const raced = await ChangeRequest.findOne({ studentId: student._id, status: 'pending' }).lean();
+    await saveChangeRequest(ChangeRequest, { student, open: raced, requested, by });
+  }
+};
 
 const noRecordThisYear = (res) => res.status(404).json({
   success: false,
@@ -75,10 +126,11 @@ router.get('/internship', requireRole('student'), async (req, res, next) => {
     const db = getYearDb(req.year);
     const group = await getGroupModel(db).findOne({ students: student._id })
       .select('name externalMentor internalMentor').lean();
-    const [external, internal, settings] = await Promise.all([
+    const [external, internal, settings, request] = await Promise.all([
       group?.externalMentor ? getMentorModel(db).findById(group.externalMentor).select('name email').lean() : null,
       group?.internalMentor ? getInternalMentorModel(db).findById(group.internalMentor).select('name email').lean() : null,
       getYearSettings(req.year),
+      latestRequest(getChangeRequestModel(db), student._id),
     ]);
 
     return res.json({
@@ -88,8 +140,64 @@ router.get('/internship', requireRole('student'), async (req, res, next) => {
         group: group ? { name: group.name } : null,
         examiners: { internal: contactOf(internal), external: contactOf(external) },
         editableFields: EDITABLE_FIELDS,
-        pendingChange: null, // change requests arrive with T7
+        pendingChange: presentRequestToStudent(request),
         locked: Boolean(settings.locked),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * PATCH /api/me/internship (students): the phone changes at once; internship facts
+ * become (or join) the student's open change request for the office to approve.
+ * A locked year is refused before this runs (enforceYearLock).
+ */
+router.patch('/internship', requireRole('student'), audit('me.internship.update', (req, res) => res.locals.auditDetails || {}), async (req, res, next) => {
+  try {
+    const student = await resolveOwnRecord(req.user, req.year);
+    if (!student) return noRecordThisYear(res);
+
+    const db = getYearDb(req.year);
+    const ChangeRequest = getChangeRequestModel(db);
+    const open = await ChangeRequest.findOne({ studentId: student._id, status: 'pending' }).lean();
+
+    const edit = validateStudentEdit(req.body, student, open?.fields);
+    if (edit.error) {
+      return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: edit.error });
+    }
+
+    const changes = [];
+    if (edit.direct.phone !== undefined && !sameValue(student.phone, edit.direct.phone)) {
+      await getInternshipModel(db).updateOne({ _id: student._id }, { $set: { phone: edit.direct.phone } });
+      changes.push({ field: 'phone', from: student.phone ?? null, to: edit.direct.phone });
+    }
+
+    const requested = Object.keys(edit.requested).length > 0;
+    if (requested) {
+      await saveChangeRequest(ChangeRequest, {
+        student, open, requested: edit.requested, by: req.user.username,
+      });
+    }
+    const latest = await latestRequest(ChangeRequest, student._id);
+
+    res.locals.auditDetails = {
+      uid: student.uid,
+      internshipId: String(student._id),
+      changes,
+      ...(requested ? {
+        requested: Object.entries(latest?.status === 'pending' ? latest.fields : {})
+          .map(([field, value]) => ({ field, from: value.from, to: value.to })),
+      } : {}),
+    };
+
+    const phone = changes.length ? edit.direct.phone : student.phone;
+    return res.json({
+      success: true,
+      data: {
+        student: pick({ ...student, phone }, STUDENT_FIELDS),
+        pendingChange: presentRequestToStudent(latest),
       },
     });
   } catch (error) {

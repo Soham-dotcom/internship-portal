@@ -29,6 +29,7 @@ const OFFICE_ROUTERS = [
   { path: '/year-settings', router: require('./year-settings') },
   { path: '/audit-logs', router: require('./audit-logs') },
   { path: '/users', router: require('./users') },
+  { path: '/change-requests', router: require('./change-requests') },
 ];
 
 const mountProtectedApi = (app, { authRequired }) => {

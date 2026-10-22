@@ -5,6 +5,38 @@ Newest first.
 
 ---
 
+## 2026-10-22: Students' corrections go through office-approved change requests
+
+**Context.** Soham decided that data comes from both the office's sheet import and the students,
+with the **office approving students' changes**.
+
+**What.**
+- A student's **phone** changes at once (their own contact detail, audited old → new).
+- **Internship facts** (start and end dates, title, company location) become a **change request**:
+  one per student, fields stored as `{from, to}`. Sending again adds to the open request, and
+  sending a field's current value withdraws it.
+- The office lists the queue (oldest first), then approves, or rejects with a note the student
+  sees. Approvals and student edits appear in the student's History.
+
+**Safety choices.**
+- **One open request per student, enforced by the database.** A partial unique index on
+  `{studentId}` where `status: 'pending'`. Two racing submissions can't create two requests:
+  the loser hits the index and is folded into the winner.
+- **An approval never overwrites a later correction.** Each field is applied only if the
+  record still holds the `from` value the student saw (a conditional update, inside one
+  transaction with the status change). Anything else is reported as a conflict. This is the same idea
+  as "undo import" refusing to revert fields edited since.
+- **Decided once.** Approve and reject only act on a request that is still pending (409 otherwise).
+- **One bad value rejects the whole edit**, and the end-before-start check also counts dates
+  still waiting for approval.
+
+**Rejected.** *Letting students edit facts directly* (Soham chose approval; imported data would
+be silently overwritten). *Snapshotting the whole record per request* (approval would overwrite
+unrelated fields changed since). *Many open requests per student* (the office would have to
+reconcile them).
+
+---
+
 ## 2026-10-22: Forgot password by email, built to leak nothing
 
 **What.** `POST /api/auth/forgot-password { username }` emails a single-use link valid for 30

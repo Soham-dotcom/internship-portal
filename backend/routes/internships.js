@@ -369,6 +369,9 @@ const HISTORY_LABELS = {
   'marks-import.external-marks': 'Industry evaluator marks imported',
   'marks-import.external-viva-marks': 'External viva marks imported',
   'marks-import.internal-viva-marks': 'Internal viva marks imported',
+  'me.internship.update': 'Edited by the student',
+  'change-requests.approve': "Student's correction approved",
+  'change-requests.reject': "Student's correction rejected",
 };
 
 // GET one student's change history: who changed what, when, from what, to what.

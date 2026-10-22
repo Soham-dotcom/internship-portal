@@ -156,19 +156,23 @@ not an error. Office accounts get `record: null`.
 - 404 `NO_RECORD_THIS_YEAR` (no record this year, or the student is in the Recycle Bin).
 - Students only: 403 `FORBIDDEN` for any other role.
 
-### `PATCH /me/internship` ⏳ (revised: office approval)
+### `PATCH /me/internship` ✅
 Send only the fields being changed:
 ```json
 { "phone": "9876543210", "startDate": "2026-01-05", "endDate": "2026-05-30" }
 ```
 - `phone` is applied straight away.
 - `startDate`, `endDate`, `internshipTitle`, `companyLocation` become a **change request** for the
-  office to approve. There's one open request per student; sending again replaces it.
+  office to approve. Dates are sent as `YYYY-MM-DD`. There's one open request per student:
+  sending again **adds to** it (a field sent again takes the new value), and sending a field's
+  **current** value withdraws that field. If nothing is left, the request disappears.
 - The offer-letter link is **not** edited here: it is a document in the checklist (⏳, section 3).
 - → 200 `{ "data": { "student": {…}, "pendingChange": { "status": "pending", "submittedAt": "…",
-  "fields": { "startDate": { "from": null, "to": "2026-01-05" } } } } }`
-- Any other field is ignored. 400 for invalid values (dates must be real dates, with the end not
-  before the start; text up to 200 characters). 423 if the year is locked.
+  "fields": { "startDate": { "from": null, "to": "2026-01-05T00:00:00.000Z" } } } } }`
+- Any other field is ignored. 400 `VALIDATION_FAILED` if any value is invalid (dates must be real
+  dates between 2000 and 2100, with the end not before the start, counting values still waiting for
+  approval; text 1–200 characters; phone 7–15 digits). One bad value rejects the whole edit.
+  400 also when nothing editable was sent. 423 if the year is locked. Students only.
 - `GET /me/internship` also returns `pendingChange` (`pending`, or `rejected` with the office's
   `note`), or `null`.
 
@@ -272,12 +276,17 @@ who doesn't have one yet: students get username = UID, evaluators username = ema
 The existing list, now filterable by `role` and paginated (`page`, 50 per page). Office accounts are
 unchanged.
 
-### Change requests (office: `admin`, `staff`) ⏳
-- `GET /change-requests?status=pending` lists students' requested corrections, with old → new values.
-- `POST /change-requests/:id/approve` applies the change. A field whose current value is no longer the
-  request's old value is **not** overwritten; it's reported back as a conflict.
-- `POST /change-requests/:id/reject` with `{ "note": "Offer letter link doesn't open" }` sends it back.
-  The student sees the note.
+### Change requests (office: `admin`, `staff`) ✅
+- `GET /change-requests?status=pending|approved|rejected` (default `pending`, oldest first) →
+  `[{ "_id", "uid", "studentName", "status", "submittedBy", "submittedAt", "fields": { "<field>":
+  { "from", "to" } }, "decidedBy", "decidedAt", "note", "applied": [], "conflicts": [] }]`.
+- `POST /change-requests/:id/approve` → `{ "applied": ["endDate"], "conflicts": ["internshipTitle"] }`.
+  A field whose current value is no longer the request's old value is **not** overwritten; it's
+  reported as a conflict. The approved values appear in the student's History.
+- `POST /change-requests/:id/reject` with `{ "note": "Please check the end date" }` sends it back
+  (note required, up to 500 characters). The student sees the note.
+- 400 malformed id · 404 unknown id · 409 already decided · 423 year locked (admins can override
+  with a reason, as everywhere).
 
 ### `POST /year-settings/publish-results` ⏳
 ```json
