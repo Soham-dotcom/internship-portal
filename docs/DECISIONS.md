@@ -5,6 +5,47 @@ Newest first.
 
 ---
 
+## 2026-10-29: Refuse guessable passwords with a small built-in check, not a breach-list download
+
+**What.** On top of "12+ characters, no username", `utils/password.js` refuses passwords that are
+all digits, repeats ("abcabcabcabc"), alphabet or keyboard runs, or made only of well-known or
+local words plus digits and symbols ("Password@2026", "Spit@2026intern", "P@ssw0rd2026!"),
+including the person's own name. Look-alike characters (@→a, 0→o…) are swapped back only between
+letters, so "2026" stays a number.
+
+**Why.** NIST SP 800-63B recommends exactly this (block common, repetitive, sequential and
+context-specific passwords) instead of "must contain a symbol" rules. It has to be in place before
+~400 students pick their own passwords at first sign-in, and students are predictable: college
+name + year.
+
+**Rejected.** *Have I Been Pwned's range API* (sends a hash prefix of every new password to a third
+party, and fails when it's down). *Bundling a 100k breach list* (hundreds of KB for a list that
+mostly holds passwords our 12-character minimum already refuses). *zxcvbn* (a heavier dependency
+for the same result here).
+
+**Trade-off.** A determined user can still pick a weak-but-unlisted password; the rate limits and
+bcrypt cost are the backstop.
+
+---
+
+## 2026-10-29: Dependency audit: fix what runs, document what only builds
+
+**What.** Fixed every finding in code that runs: backend Express 4.22.3 (proxy-addr, body-parser,
+qs), Mongoose 7.8, **Nodemailer 6 → 10** (many address-parsing bugs that could send mail to the wrong
+domain; checked against a fake local SMTP server with an attachment, plus the Gmail preset), and in
+the browser bundle axios 1.21 and react-router 7.18 (an open-redirect fix). Runtime audit: **0
+vulnerabilities** in both backend `package.json` files. Node is pinned to **22 LTS** (`engines`, CI),
+because Nodemailer 10 needs Node 20+ and Node 20 reached end of life in April 2026.
+
+**Deferred, on purpose.** The remaining frontend findings are all inside Create React App's build
+tooling (webpack-dev-server, svgo, jest…). None of it ships to users' browsers; the only fix is
+migrating off CRA (to Vite), which is a project of its own and touches the other team's build.
+Review again when the other team's frontend replaces this one.
+
+**Rejected.** *`npm audit fix --force`* (would install `react-scripts@0.0.0`, i.e. break the build).
+
+---
+
 ## 2026-10-29: Reminders go out only when an admin clicks Send, in the background, under mail limits
 
 **What.** `GET /api/reminders/preview` shows who would be reminded of what; `POST /api/reminders/send`

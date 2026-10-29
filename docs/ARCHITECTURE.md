@@ -242,7 +242,7 @@ Severity: 🔴 act now · 🟠 fix soon · 🟡 when convenient.
 | 10 | ✅ | *Fixed 2026-10-05: every write route is audited, with old → new values on edits.* | |
 | 11 | 🟡 | `/analytics/stipends` uses `$toDouble`, which throws on values like `-` (17 rows in real data). The endpoint is unused by the UI. | `analytics.js:171` |
 | 12 | ✅ | *Fixed 2026-10-05: the import plan classifies rows explicitly.* Import counts "inserted" vs "updated" by comparing `createdAt`/`updatedAt` within 1 s, which is a heuristic and can be wrong. | `upload.js:695` |
-| 13 | 🟡 | *N+1 fixed 2026-10-09 (3 queries, ~80 ms).* Still two mentor APIs; `/api/upload/*-with-details` is dead code with the old N+1. | `upload.js` |
+| 13 | 🟡 | *N+1 fixed 2026-10-09 (3 queries, ~80 ms).* Still two mentor APIs; the dead `/api/upload/*-with-details` routes were deleted 2026-10-29. | `upload.js` |
 | 14 | ✅ | *Fixed 2026-10-09.* Logs printed emails and whole request bodies. | |
 | 15 | 🟡 | Two `package.json`s (root and `backend/`) with drifting versions (`nodemailer` ^7 vs ^6). The root one is what runs. | root, `backend/` |
 | 16 | ✅ | *Fixed 2026-10-09.* `xlsx@0.18.5` CVEs; upgraded to 0.20.3. | |
