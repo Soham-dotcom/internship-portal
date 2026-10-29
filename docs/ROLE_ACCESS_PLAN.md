@@ -93,17 +93,17 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 **Checkpoint C (2026-10-29):** ✅ 370 backend tests (3 consecutive green runs) · ✅ the real `server.js` walked through every evaluator flow on a throwaway database (22/22), including an evaluator-entered mark reaching the student's published result and History · ⏳ review with Soham.
 
 ### Phase 4: Test-harness frontend (functional, not a design)
-- [ ] **T13: Session + routing by role.** `session.js` stops coercing roles; after sign-in each role lands on its own home; staff nav hidden for self-service roles; "change your password" page forced on first login; forgot/reset pages. *(M)*
-- [ ] **T14: Student pages:** My internship (view + edit allowed fields), Weekly reports, Results. *(M)*
-- [ ] **T15: Evaluator pages:** My groups, marks entry per student, roster download. *(M)*
-- [ ] **T16: Office additions:** Users page gets "Provision accounts" (download the CSV once), a role filter with paging, and a "never signed in" marker; Locks page gets "Publish results"; a change-request queue (approve / reject with a note). *(M)*
-- [ ] **T16b: Cycle dashboard (roadmap 6.1).** Counts per stage (imported → grouped → evaluators assigned → mailed → marks in, per component → published) and a **needs attention** list: students without a group, groups without evaluators, marks not submitted, missing weekly reports or documents, pending change requests. *(M)*
-- [ ] **T16c: Deadlines (roadmap 6.2).** The office sets due dates (each weekly report, documents, marks); students and evaluators see what's due next; the progress tracker shows them. *(S)*
-- [ ] **T16d: Send reminders (roadmap 6.3).** **Only when the admin clicks Send:** preview who would be reminded of what, pick the groups of people, send one combined email per person, show progress, audit it, and warn and batch above the daily mail limit. Never automatic. *(M)*
-- [ ] **T16e: Notices (roadmap 6.6).** The office posts announcements to all students, one branch, or evaluators; they appear on their home page. *(S)*
-- [ ] **T16f: Document verification (roadmap 8.2, office side).** Test page for the review queue; the API exists since T8b. *(S)*
+- [x] **T13: Session + routing by role.** `session.js` stops coercing roles; after sign-in each role lands on its own home; staff nav hidden for self-service roles; "change your password" page forced on first login; forgot/reset pages. *(M)*
+- [x] **T14: Student pages:** My internship (view + edit allowed fields), Weekly reports, Results. *(M)*
+- [x] **T15: Evaluator pages:** My groups, marks entry per student, roster download. *(M)*
+- [x] **T16: Office additions:** Users page gets "Provision accounts" (download the CSV once), a role filter with paging, and a "never signed in" marker; Locks page gets "Publish results"; a change-request queue (approve / reject with a note). *(M)*
+- [x] **T16b: Cycle dashboard (roadmap 6.1).** Counts per stage (imported → grouped → evaluators assigned → mailed → marks in, per component → published) and a **needs attention** list: students without a group, groups without evaluators, marks not submitted, missing weekly reports or documents, pending change requests. *(M)*
+- [x] **T16c: Deadlines (roadmap 6.2).** The office sets due dates (each weekly report, documents, marks); students and evaluators see what's due next; the progress tracker shows them. *(S)*
+- [x] **T16d: Send reminders (roadmap 6.3).** **Only when the admin clicks Send:** preview who would be reminded of what, pick the groups of people, send one combined email per person, show progress, audit it, and warn and batch above the daily mail limit. Never automatic. *(M)*
+- [x] **T16e: Notices (roadmap 6.6).** The office posts announcements to all students, one branch, or evaluators; they appear on their home page. *(S)*
+- [x] **T16f: Document verification (roadmap 8.2, office side).** Test page for the review queue; the API exists since T8b. *(S)*
 
-**Checkpoint D:** in the browser on a throwaway database: provision → first login → change password → each role's flow → publish → student sees results; `CI=true` build clean.
+**Checkpoint D (2026-10-29):** ✅ 396 backend + 17 frontend tests, `CI=true` build clean · ✅ in the browser on a throwaway database with mail off: provision → first login → change password → each role's flow → publish → student sees results (details in `PROGRESS.md`) · ✅ 3 small UX fixes from the walkthrough · ⏳ review with Soham.
 
 ### Phase 5: Before real users (needs Soham's OK; see Q3)
 - [ ] **T17: httpOnly cookie sessions.** Serve the API through a Vercel rewrite (`/api → Render`) so the cookie is first-party (`Secure`, `HttpOnly`, `SameSite=Lax`), plus a CSRF check on writes; remove the token from `localStorage`. Cross-site cookies straight to `onrender.com` would be blocked as third-party by Safari and increasingly by Chrome, which is why the proxy is part of the fix. *(L, split when reached)*

@@ -278,6 +278,29 @@ Late, silent changes after an evaluator says they're done. Once submitted, edits
 office reopens that one component. The submit is a single conditional update, so a double click
 can't record it twice.
 
+## Office tools (Phase 4)
+
+**Q: Why are reminders manual instead of a nightly job?**
+The office asked for control over when people get nagged. It also fits the hosting: Render's free
+tier sleeps, so a cron job would be unreliable anyway. The admin previews, then clicks Send.
+
+**Q: Sending 400 emails takes minutes. How does the request not time out?**
+The API answers 202 straight away with a batch id and sends in the background; the page polls the
+batch for "x sent, y failed". Anyone reminded in the last 24 hours is skipped and each day stays
+under a configurable limit below Gmail's ~500/day, so a double click can't spam people.
+
+**Q: How do the dashboard and reminders agree on who is overdue?**
+They call the same pure function, `utils/cycleStatus.js`. One definition of "overdue", tested once.
+
+**Q: What went wrong while testing this phase?**
+A test run sent a real email: the test server inherited the real mail credentials from `.env`.
+I stopped it, told the owner, and made it impossible to repeat: every test environment blanks the
+mail settings and test data uses `example.com`. Good story for "tell me about a mistake".
+
+**Q: Why is the frontend for these pages so plain?**
+Another team owns the real UI. These pages are a test harness that proves every API works in a
+real browser; design effort here would be thrown away.
+
 ## Failure cases and scaling
 
 **Q: What happens if the database goes down?**

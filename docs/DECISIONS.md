@@ -5,6 +5,75 @@ Newest first.
 
 ---
 
+## 2026-10-29: Reminders go out only when an admin clicks Send, in the background, under mail limits
+
+**What.** `GET /api/reminders/preview` shows who would be reminded of what; `POST /api/reminders/send`
+answers **202** with a batch id and sends in the background, one combined email per person
+(students: overdue weekly reports and documents; evaluators: marks not submitted). Admin only.
+Anyone reminded successfully in the last 24 hours is skipped, and each 24 hours stays under
+`REMINDER_DAILY_LIMIT` (default 450, since a normal Gmail account sends about 500 a day).
+
+**Why.** Soham asked for no automatic mail: the office decides when to nudge people. Sending 400
+emails takes minutes on Render's free tier, longer than a browser request should wait, so the
+request returns at once and the page polls the batch. The 24-hour skip means a double click or a
+second admin can't spam anyone.
+
+**Rejected.** *A scheduled job* (explicitly not wanted, and Render's free tier sleeps anyway).
+*A job queue such as BullMQ + Redis* (another paid service for one button used a few times a year;
+the batch document in MongoDB is enough). *One email per overdue item* (a student with 3 overdue
+weeks would get 3 emails).
+
+**Trade-off.** If the server restarts mid-batch, the rest of that batch isn't sent; the batch shows
+how far it got, and clicking Send again only reaches the people still owed.
+
+---
+
+## 2026-10-29: Dashboard and reminders share one calculation; deadlines live on the year settings
+
+**What.** `utils/cycleStatus.js` is one pure function that turns the year's data into stage counts
+and "needs attention" lists. The dashboard shows it; reminders are built from the same lists.
+Deadlines are one date per key (`week1…week52`, each document, `marks`) on `YearSettings.deadlines`.
+
+**Why.** If the dashboard and the reminders counted "overdue" differently, the office would see
+3 overdue and remind 5. One function, tested once, can't disagree with itself. Deadlines belong to
+the year like the locks do, so a new year starts clean.
+
+**Rejected.** *Storing a status per student* (it goes stale whenever data changes; the numbers are
+small enough to compute on demand: ~400 students, a few queries).
+
+---
+
+## 2026-10-29: Notices are exempt from the year lock; sign-in picks the newest year by itself
+
+**Notices.** The year lock freezes marks and records once a year is final, but the office still
+needs to post "Results are out" or "Viva moved to Friday" afterwards. Notices change no evaluation
+data, so `/notices` is on the lock's exempt list. They're plain text, never rendered as HTML.
+
+**Automatic year.** Sign-in used to default to the first year in the list (2025), where students
+have no access, so they were refused. The year box now defaults to "Most recent (automatic)" and
+the server picks the newest year the account may use. Staff can still choose an older year.
+
+**Users list.** It defaults to office accounts: with ~400 students it would otherwise open on a
+wall of student accounts. Filters show students or evaluators, with search and 50 per page.
+
+---
+
+## 2026-10-29: The current frontend is a test harness for the role pages
+
+**What.** The student, evaluator and new office pages in this repo are deliberately plain: they
+exist to prove the API works end to end in a browser. The other team builds the real design from
+`API_ROLES.md`. Shared pieces (`useApiData`, `LoadGate`, `RoleRoute`, `saveBlob`) keep each page
+short.
+
+**Why.** Soham: "working on the backend + current frontend for testing purpose only". Spending
+design effort here would be thrown away.
+
+**Rule that came out of it.** Test environments never send real mail: every spawned server blanks
+`SMTP_*` and `MAIL_FROM`, and seeds use only `example.com`/`example.org` (after one real email went
+out during the first browser run; see PROGRESS).
+
+---
+
 ## 2026-10-29: Evaluators mark their own students in the portal
 
 **What.** `GET /api/me/groups` (own groups, own students, own components), a roster download,

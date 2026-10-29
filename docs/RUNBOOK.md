@@ -122,8 +122,8 @@ range, allowed branch values). This blocks bad data even from scripts or the Atl
 
 ## 3b. Students' corrections, documents and results (branch `feature/role-access`)
 
-_The office pages for these arrive in Phase 4; until then they are API calls (`API_ROLES.md`
-section 5)._
+_Test pages exist for all of these (Students' corrections, Documents to review, Result sheet);
+the other team's pages will replace them._
 
 - **Change requests** (`/change-requests`): students' corrections to dates, title or location.
   Approve, or reject with a note they will read. If approval reports a **conflict**, someone in the
@@ -137,6 +137,21 @@ section 5)._
 - **Publishing results:** lock the marks components and check the **result sheet**
   (`/results/export`, named `-draft` until published), then publish. Students see their marks
   only after that. Publishing can be withdrawn; locking the year is a separate step.
+
+## 3c. Deadlines, notices, dashboard and reminders
+
+- **Deadlines** (Deadlines page): set a date per weekly report, document and for marks. Students
+  and evaluators see what's due; overdue items appear on the dashboard.
+- **Notices** (Notices page): post to everyone, students (optionally one branch) or evaluators.
+  Archive old ones. They still work after the year is locked.
+- **Cycle dashboard:** the "needs attention" list is the office's to-do list for the week.
+- **Reminders** (admin): open Send reminders, pick what to remind about, check the preview, click
+  **Send**. Nothing is ever sent automatically. People reminded in the last 24 hours are skipped;
+  above `REMINDER_DAILY_LIMIT` (default 450) the rest waits until tomorrow. If the page says
+  "every email (…)", read the reason: usually the mail settings (`SMTP_*`) are missing or wrong.
+- **Never test with real mail.** Any local or test server must start with `SMTP_SERVICE`,
+  `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` set to empty, and test data
+  must use `@example.com` addresses. The repo `.env` holds the real sending account.
 
 ## 4. Finalising a year (locks)
 

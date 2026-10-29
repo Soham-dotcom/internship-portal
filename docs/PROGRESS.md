@@ -2,6 +2,59 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-10-29: Role access, Phase 4 (office tools + test screens) = Checkpoint D
+
+**Built** (branch `feature/role-access`, not pushed)
+- **T16c Deadlines:** the office sets a due date per weekly report, per document and for marks
+  (`PUT /api/year-settings/deadlines`). The progress tracker shows "due" and turns overdue steps
+  into "needs attention".
+- **T16e Notices:** announcements to all, to students (optionally one branch) or to evaluators;
+  shown on their home pages. Plain text only.
+- **T16b Cycle dashboard:** counts per stage plus a "needs attention" list (no group, no evaluators,
+  marks not submitted, overdue reports/documents, pending corrections), from `utils/cycleStatus.js`.
+- **T16d Reminders:** preview, then **Send** (admin only). One combined email per person,
+  sent in the background (202 + a batch you can watch), skipping anyone reminded in the last 24 h
+  and staying under a daily limit (`REMINDER_DAILY_LIMIT`, default 450).
+- **T16 Users page:** filter by role, search, 50 per page, "never signed in", and a
+  **Provision accounts** panel (the CSV downloads once).
+- **T13–T15, T16f test screens** (the real design belongs to the other team): sign-in that picks the
+  most recent year automatically, forced password change, forgot/reset pages, per-role menus and
+  route guards; student home, weekly reports, documents and results; evaluator "My groups";
+  office corrections, documents to review, deadlines, notices, reminders, result sheet with Publish.
+
+**Tested**
+- Backend **396 tests** (43 suites), frontend **17 tests**, `CI=true` build clean.
+- **Browser walkthrough (Checkpoint D)** on a throwaway database with mail switched off:
+  student first sign-in → forced change → home with progress (an overdue week) → correction
+  request → weekly report; admin approves the correction → dashboard → reminders (0 sent, safely
+  failed because mail is off) → deadline makes the dashboard show 3 overdue documents → COMPS notice
+  → provision examiners → result sheet (draft) → **Publish**; evaluator sees only Group 7 and only
+  the two external columns → a 120/100 mark is refused → marks saved → roster downloaded →
+  **Submit** (inputs disabled); student sees the COMPS notice, results (66.9, checked by hand:
+  10 + 7.5 + 10 + 20 + 10 + 9.375) and submits a document (a `javascript:` link is refused);
+  office verifies it and the queue empties; the result sheet shows the evaluator's marks.
+
+**Bugs found and fixed**
+- **Real email sent from a test run (incident).** The first browser run started `server.js`
+  without blanking the mail settings, so the repo `.env` (real Gmail credentials) filled them in and
+  pressing Send reminders mailed at least one test address before I stopped it. Fix: every test
+  environment now sets all `SMTP_*`/`MAIL_FROM` to empty (dotenv never overrides a set variable),
+  and seeds use only `example.com`/`example.org`. Jest was never affected (it mocks the mailer).
+- **Students were refused at sign-in:** the year box defaulted to the oldest year (2025), where
+  students have no access. Sign-in now defaults to "Most recent (automatic)": the server picks the
+  newest year the account may use.
+- **Marks errors named database keys** ("external_marks must be…"); now "Industry marks must be…".
+- **Reminders failing as a whole showed only "(all)"**; the page now shows the reason.
+- **Submitted marks looked editable** (they were disabled but styled like active inputs); now greyed.
+- **Local static server served `index.html` for JS files on Windows** (path prefix check without
+  `path.resolve`): test tooling only, fixed.
+- **Full test suite timed out (27 failures) once** when run at the same time as the frontend build;
+  396/396 when run alone. Lesson: don't run the in-memory-database suites alongside a build.
+
+**Noticed, not changed (needs a decision):** a student whose internal viva isn't entered yet still
+gets a final score (internal viva 0 counts as a real 0; only external marks of 0 mean "not entered").
+This copies the office page's existing rule on purpose.
+
 ## 2026-10-29: Role access, Phase 3 (evaluators)
 
 **Built** (branch `feature/role-access`, not pushed)

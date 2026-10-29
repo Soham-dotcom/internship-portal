@@ -131,6 +131,14 @@ increments `tokenVersion`.
   groups, download the roster (`utils/groupRoster.js`, shared with the email), enter only their own
   components (external: industry marks + external viva; internal: internal viva), and "Submit marks"
   (`Group.marksSubmissions`), which the office reopens per component.
+- *Office tools (Phase 4):* deadlines on `YearSettings.deadlines` feed the progress tracker;
+  notices (`routes/notices.js`, exempt from the year lock); the cycle dashboard
+  (`routes/dashboard.js`) and reminders (`routes/reminders.js`) both read `utils/cycleStatus.js`,
+  so "overdue" means the same thing on both. Reminders: preview → admin clicks Send → 202 + a
+  `ReminderBatch` sent in the background (24-hour skip, daily limit).
+- *Frontend roles:* `auth/session.js` keeps the real role; `RoleRoute` guards each page group and
+  `Layout` shows a menu per role. A 403 `PASSWORD_CHANGE_REQUIRED` sends the user to
+  `/account?first=1`. These pages are a test harness; the other team builds the real UI.
 - *Results:* `utils/finalScore.js` computes the weighted final score with exactly the office page's
   rules (proven on 1,000 generated students). Students see it only after an admin publishes
   (`POST /api/year-settings/publish-results`); the office's result sheet (`routes/results.js`) uses

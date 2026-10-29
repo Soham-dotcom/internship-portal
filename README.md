@@ -40,6 +40,11 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Why it is built this way:
 - **Students' corrections** to internship details go to the office as change requests; an
   approval never overwrites a value the office changed meanwhile. **Results** reach students only
   after an admin publishes them, calculated by the server with the office page's exact rules.
+- **Evaluators** see only their own groups and enter only their own marks components, then
+  submit; the office reopens a component if a correction is needed.
+- **Office tools:** cycle dashboard with a "needs attention" list, deadlines, notices, and
+  reminders that are sent **only when an admin clicks Send** (background batch, 24-hour skip,
+  daily mail limit).
 - **Rate limits** are per account, not per IP, so hundreds of students on one campus network don't
   block each other.
 - **Marks:** edited only through validated endpoints (range-checked). Every single-student change
