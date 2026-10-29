@@ -2,7 +2,7 @@ import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import Layout from './Layout';
 import {
-  clearAuthSession, getAuthToken, getTokenExpiry, isAuthenticated, loginUrl,
+  clearAuthSession, getAuthToken, getTokenExpiry, isAuthenticated, loginUrl, mustChangePassword,
 } from '../auth/session';
 
 const ProtectedLayout = () => {
@@ -18,6 +18,12 @@ const ProtectedLayout = () => {
   if (expiry && expiry <= Date.now()) {
     clearAuthSession();
     return <Navigate to={loginUrl('expired', location.pathname + location.search)} replace />;
+  }
+
+  // A temporary password must be replaced before anything else (the server refuses
+  // every other request until then, so other pages would only show errors).
+  if (mustChangePassword() && location.pathname !== '/account') {
+    return <Navigate to="/account?first=1" replace />;
   }
 
   return (

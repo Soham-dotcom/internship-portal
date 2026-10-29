@@ -93,6 +93,11 @@ axiosInstance.interceptors.response.use(
       }
       error.response.data.message = 'Cancelled. Nothing was changed.';
     }
+    // A temporary password must be changed first (also covers a stale stored flag).
+    if (error?.response?.status === 403 && error.response.data?.code === 'PASSWORD_CHANGE_REQUIRED'
+      && window.location.pathname !== '/account') {
+      window.location.href = '/account?first=1';
+    }
     if (error?.response?.status === 401) {
       clearAuthSession();
       if (window.location.pathname !== '/login') {
@@ -119,7 +124,46 @@ export const logout = () => axiosInstance.post('/auth/logout');
 export const changePassword = (currentPassword, newPassword) => axiosInstance.post('/auth/change-password', { currentPassword, newPassword });
 
 // Account administration (admin only on the server)
-export const listUsers = () => axiosInstance.get('/users');
+export const listUsers = (params) => axiosInstance.get('/users', { params });
+export const provisionAccounts = (kind, reissueUnused = false) => axiosInstance.post('/users/provision', { kind, reissueUnused });
+export const forgotPassword = (username) => axiosInstance.post('/auth/forgot-password', { username });
+export const resetPassword = (token, newPassword) => axiosInstance.post('/auth/reset-password', { token, newPassword });
+
+// ---- Students and evaluators (/me): docs/API_ROLES.md
+export const getMe = () => axiosInstance.get('/me');
+export const getMyInternship = () => axiosInstance.get('/me/internship');
+export const updateMyInternship = (changes) => axiosInstance.patch('/me/internship', changes);
+export const getMyWeeklyReports = () => axiosInstance.get('/me/weekly-reports');
+export const saveMyWeeklyReport = (week, summary, link) => axiosInstance.put(`/me/weekly-reports/${week}`, { summary, link });
+export const getMyDocuments = () => axiosInstance.get('/me/documents');
+export const submitMyDocument = (key, link) => axiosInstance.put(`/me/documents/${key}`, { link });
+export const getMyResults = () => axiosInstance.get('/me/results');
+export const getMyProgress = () => axiosInstance.get('/me/progress');
+export const getMyNotices = () => axiosInstance.get('/me/notices');
+export const getMyGroups = () => axiosInstance.get('/me/groups');
+export const downloadMyRoster = (groupId) => axiosInstance.get(`/me/groups/${groupId}/roster`, { responseType: 'blob' });
+export const saveStudentMarks = (uid, marks) => axiosInstance.put(`/me/students/${encodeURIComponent(uid)}/marks`, marks);
+export const submitGroupMarks = (groupId) => axiosInstance.post(`/me/groups/${groupId}/submit`);
+
+// ---- Office: queues, results, cycle tools
+export const getChangeRequests = (status = 'pending') => axiosInstance.get('/change-requests', { params: { status } });
+export const approveChangeRequest = (id) => axiosInstance.post(`/change-requests/${id}/approve`);
+export const rejectChangeRequest = (id, note) => axiosInstance.post(`/change-requests/${id}/reject`, { note });
+export const getDocumentQueue = (status = 'submitted') => axiosInstance.get('/documents', { params: { status } });
+export const verifyDocument = (studentId, key, link) => axiosInstance.post(`/documents/${studentId}/${key}/verify`, { link });
+export const rejectDocument = (studentId, key, link, note) => axiosInstance.post(`/documents/${studentId}/${key}/reject`, { link, note });
+export const getResultSheet = (branch) => axiosInstance.get('/results', { params: branch ? { branch } : {} });
+export const downloadResultSheet = (branch) => axiosInstance.get('/results/export', { params: branch ? { branch } : {}, responseType: 'blob' });
+export const publishResults = (published) => axiosInstance.post('/year-settings/publish-results', { published });
+export const saveDeadlines = (deadlines) => axiosInstance.put('/year-settings/deadlines', { deadlines });
+export const getCycleDashboard = () => axiosInstance.get('/dashboard');
+export const previewReminders = (groups) => axiosInstance.get('/reminders/preview', { params: { groups: groups.join(',') } });
+export const sendReminders = (groups) => axiosInstance.post('/reminders/send', { groups });
+export const getReminderBatch = (id) => axiosInstance.get(`/reminders/batches/${id}`);
+export const getNotices = () => axiosInstance.get('/notices');
+export const createNotice = (notice) => axiosInstance.post('/notices', notice);
+export const archiveNotice = (id) => axiosInstance.post(`/notices/${id}/archive`);
+export const reopenGroupMarks = (groupId, field) => axiosInstance.post(`/groups/${groupId}/reopen-marks`, { field });
 export const createUser = (data) => axiosInstance.post('/users', data);
 export const updateUser = (id, data) => axiosInstance.patch(`/users/${id}`, data);
 export const resetUserPassword = (id, newPassword) => axiosInstance.post(`/users/${id}/reset-password`, { newPassword });

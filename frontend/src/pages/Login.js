@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getAuthConfig, login } from '../api/axios';
-import { safeNextPath, setAuthSession } from '../auth/session';
+import {
+  homePathFor, isOfficeRole, safeNextPath, setAuthSession,
+} from '../auth/session';
 
 // Why the user landed on the login page, from ?reason=...
 const REASON_MESSAGES = {
@@ -34,10 +36,10 @@ const Login = () => {
       .then((res) => {
         if (!active) return;
         const list = res.data?.data?.years || [];
+        // The year stays "" (automatic): the server opens the most recent year the
+        // account may use. Defaulting to the first listed year refused students who
+        // only have the latest one.
         setYears(list);
-        if (list.length > 0) {
-          setYear(list[0]);
-        }
       })
       .catch((err) => {
         if (!active) return;
@@ -57,16 +59,27 @@ const Login = () => {
     setLoading(true);
 
     try {
-      const response = await login({ username, password, year });
+      const response = await login({ username, password, ...(year ? { year } : {}) });
       const data = response.data?.data || {};
-      const { token, username: usernameValue, year: yearValue, role, allowedYears } = data;
+      const {
+        token, username: usernameValue, year: yearValue, role, allowedYears, mustChangePassword,
+      } = data;
 
       if (!token || !usernameValue || !yearValue) {
         throw new Error('Invalid login response');
       }
 
-      setAuthSession({ token, year: yearValue, username: usernameValue, role, allowedYears });
-      navigate(fromPath, { replace: true });
+      setAuthSession({
+        token, year: yearValue, username: usernameValue, role, allowedYears, mustChangePassword,
+      });
+      if (mustChangePassword) {
+        navigate('/account?first=1', { replace: true });
+      } else if (isOfficeRole(role) || fromPath.startsWith('/me')) {
+        navigate(fromPath, { replace: true });
+      } else {
+        // Students and evaluators never land on office pages.
+        navigate(homePathFor(role), { replace: true });
+      }
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Login failed');
     } finally {
@@ -126,8 +139,8 @@ const Login = () => {
               value={year}
               onChange={(e) => setYear(e.target.value)}
               className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              required
             >
+              <option value="">Most recent (automatic)</option>
               {years.map((item) => (
                 <option key={item} value={item}>{item}</option>
               ))}
@@ -142,6 +155,9 @@ const Login = () => {
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+        <p className="mt-4 text-sm text-center">
+          <Link to="/forgot-password" className="text-blue-700 underline">Forgot your password?</Link>
+        </p>
       </div>
     </div>
   );

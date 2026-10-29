@@ -1,4 +1,7 @@
-import { getTokenExpiry, safeNextPath, loginUrl } from './session';
+import {
+  getTokenExpiry, safeNextPath, loginUrl, setAuthSession, getAuthRole, homePathFor, isOfficeRole,
+  isEvaluatorRole, mustChangePassword, clearAuthSession,
+} from './session';
 
 // Builds an unsigned JWT-shaped string; only the payload matters client-side.
 const tokenWith = (payload) => {
@@ -45,5 +48,42 @@ describe('loginUrl', () => {
 
   it('omits next when it would just be the home page', () => {
     expect(loginUrl('expired', '/')).toBe('/login?reason=expired');
+  });
+});
+
+describe('roles in the browser', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('keeps every real role, and falls back to staff for anything else', () => {
+    for (const role of ['admin', 'staff', 'student', 'internal_examiner', 'external_evaluator']) {
+      setAuthSession({ token: 't', year: '2026', username: 'u', role });
+      expect(getAuthRole()).toBe(role);
+    }
+    setAuthSession({ token: 't', year: '2026', username: 'u', role: 'superuser' });
+    expect(getAuthRole()).toBe('staff');
+    localStorage.setItem('auth_role', 'superuser'); // tampered storage
+    expect(getAuthRole()).toBe('staff');
+  });
+
+  it('sends each role to its own home page', () => {
+    expect(homePathFor('admin')).toBe('/');
+    expect(homePathFor('staff')).toBe('/');
+    expect(homePathFor('student')).toBe('/me');
+    expect(homePathFor('internal_examiner')).toBe('/me/groups');
+    expect(homePathFor('external_evaluator')).toBe('/me/groups');
+  });
+
+  it('tells office and evaluator roles apart', () => {
+    expect(isOfficeRole('staff')).toBe(true);
+    expect(isOfficeRole('student')).toBe(false);
+    expect(isEvaluatorRole('internal_examiner')).toBe(true);
+    expect(isEvaluatorRole('admin')).toBe(false);
+  });
+
+  it('remembers a required password change until the session is cleared', () => {
+    setAuthSession({ token: 't', year: '2026', username: 'u', role: 'student', mustChangePassword: true });
+    expect(mustChangePassword()).toBe(true);
+    clearAuthSession();
+    expect(mustChangePassword()).toBe(false);
   });
 });

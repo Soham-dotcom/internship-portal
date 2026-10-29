@@ -4,6 +4,14 @@ import { clearAuthSession, getAuthRole, getAuthUser, loginUrl } from '../auth/se
 
 const MIN_LENGTH = 12;
 
+const ROLE_NAMES = {
+  admin: 'Administrator',
+  staff: 'Staff',
+  student: 'Student',
+  internal_examiner: 'Internal examiner',
+  external_evaluator: 'Industry evaluator',
+};
+
 /** My Account: who you are, and changing your own password. */
 const Account = () => {
   const [form, setForm] = useState({ current: '', next: '', confirm: '' });
@@ -59,10 +67,17 @@ const Account = () => {
         <div>
           <h1 className="page-title">My Account</h1>
           <p className="page-subtitle">
-            Signed in as <strong>{getAuthUser()}</strong> ({getAuthRole() === 'admin' ? 'Administrator' : 'Staff'}).
+            Signed in as <strong>{getAuthUser()}</strong> ({ROLE_NAMES[getAuthRole()]}).
           </p>
         </div>
       </div>
+
+      {new URLSearchParams(window.location.search).get('first') && (
+        <div className="alert-info max-w-lg mb-4" role="status">
+          Welcome! Please replace the temporary password you were given with one only you know.
+          The portal opens once you have done this.
+        </div>
+      )}
 
       <form className="section-card max-w-lg" onSubmit={submit} noValidate>
         <div className="section-card-header">

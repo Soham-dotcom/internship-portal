@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  getAuthConfig, listUsers, createUser, updateUser, resetUserPassword,
+  getAuthConfig, listUsers, createUser, updateUser, resetUserPassword, provisionAccounts,
 } from '../api/axios';
 import { getAuthUser } from '../auth/session';
 import { confirmDialog, promptDialog, toast } from '../ui/feedback';
 import { TableSkeleton } from '../components/States';
+import { saveText } from '../utils/download';
 
 const EMPTY_FORM = { username: '', password: '', role: 'staff', allowedYears: [] };
 const errorText = (err, fallback) => err.response?.data?.message || fallback;
@@ -86,6 +87,76 @@ const CreateUserForm = ({ years, onCreated }) => {
   );
 };
 
+const ROLE_FILTERS = [
+  ['office', 'Office staff'], ['student', 'Students'], ['internal_examiner', 'Internal examiners'],
+  ['external_evaluator', 'Industry evaluators'], ['all', 'Everyone'],
+];
+const ROLE_NAMES = Object.fromEntries(ROLE_FILTERS);
+
+/**
+ * Bulk accounts for students and evaluators (ROLE_ACCESS_PLAN T3/T16). The
+ * temporary passwords come back once: the CSV is downloaded immediately and
+ * never shown again.
+ */
+const ProvisionPanel = ({ onDone }) => {
+  const [reissue, setReissue] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [summary, setSummary] = useState(null);
+
+  const provision = async (kind, label) => {
+    const ok = await confirmDialog({
+      title: `Create accounts for ${label}?`,
+      message: reissue
+        ? 'People who have never signed in get NEW temporary passwords; their old ones stop working.'
+        : 'Everyone in this year without an account gets one. A file of temporary passwords downloads once: keep it safe.',
+      confirmLabel: 'Create accounts',
+    });
+    if (!ok) return;
+    setBusy(kind);
+    try {
+      const { data } = (await provisionAccounts(kind, reissue)).data;
+      if (data.created || data.reissued) saveText(data.credentialsCsv, `temporary-passwords-${kind}.csv`);
+      setSummary({ label, ...data });
+      onDone();
+    } catch (err) {
+      toast.error(errorText(err, 'Could not create the accounts.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <div className="section-card">
+      <div className="section-card-header">
+        <h2 className="section-title">Accounts for students and evaluators</h2>
+        <p className="text-sm text-gray-500">For the selected academic year. Everyone must change the temporary password at first sign-in.</p>
+      </div>
+      <div className="section-card-body space-y-3">
+        <div className="flex flex-wrap gap-2">
+          {[['students', 'students'], ['internal', 'internal examiners'], ['external', 'industry evaluators']].map(([kind, label]) => (
+            <button key={kind} type="button" className="btn-secondary" disabled={Boolean(busy)} onClick={() => provision(kind, label)}>
+              {busy === kind ? 'Working…' : `Create accounts: ${label}`}
+            </button>
+          ))}
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={reissue} onChange={(e) => setReissue(e.target.checked)} />
+          Lost the passwords file? Re-issue passwords for accounts never used
+        </label>
+        {summary && (
+          <div className="alert-info text-sm" role="status">
+            {summary.label}: {summary.created} created, {summary.reissued} re-issued, {summary.alreadyHad} already had an account.
+            {summary.problems.length > 0 && (
+              <ul className="list-disc ml-5 mt-1">{summary.problems.map((p) => <li key={`${p.name}-${p.reason}`}>{p.name || p.username}: {p.reason}</li>)}</ul>
+            )}
+            {summary.warnings.length > 0 && <p className="mt-1">{summary.warnings.length} account(s) have no email, so "forgot password" can't reach them.</p>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 /** Admin-only: everyone who can sign in, and what they can do. */
 const Users = () => {
   const me = getAuthUser();
@@ -94,18 +165,23 @@ const Users = () => {
   const [error, setError] = useState('');
   const [canRetry, setCanRetry] = useState(true);
   const [busyId, setBusyId] = useState(null);
+  const [roleFilter, setRoleFilter] = useState('office');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [meta, setMeta] = useState(null);
 
   const load = useCallback(async () => {
     setError('');
     try {
-      const response = await listUsers();
+      const response = await listUsers({ role: roleFilter, search: search || undefined, page });
       setUsers(response.data.data);
+      setMeta(response.data.meta || null);
     } catch (err) {
       setError(errorText(err, 'Could not load the accounts.'));
       // Retrying cannot fix a permission problem.
       setCanRetry(err.response?.status !== 403);
     }
-  }, []);
+  }, [roleFilter, search, page]);
 
   useEffect(() => {
     load();
@@ -168,6 +244,23 @@ const Users = () => {
       </div>
 
       <CreateUserForm years={years} onCreated={load} />
+      <ProvisionPanel onDone={load} />
+
+      <div className="flex flex-wrap gap-3 items-end mb-3">
+        <div>
+          <label htmlFor="users-filter" className="form-label">Show</label>
+          <select id="users-filter" className="form-select" value={roleFilter}
+            onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}>
+            {ROLE_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="users-search" className="form-label">Search username or name</label>
+          <input id="users-search" className="form-input" value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        </div>
+        {meta && <p className="text-sm text-gray-500">{meta.total} account(s)</p>}
+      </div>
 
       {error && (
         <div className="alert-error flex items-center justify-between gap-3 mb-4" role="alert">
@@ -190,13 +283,19 @@ const Users = () => {
                   <tr key={user._id}>
                     <td>{user.username}{isMe && <span className="text-xs text-gray-500"> (you)</span>}</td>
                     <td>
-                      <label className="sr-only" htmlFor={`role-${user._id}`}>Role for {user.username}</label>
-                      <select id={`role-${user._id}`} className="form-select" value={user.role}
-                        disabled={isMe || busyId === user._id}
-                        onChange={(e) => changeRole(user, e.target.value)}>
-                        <option value="staff">Staff</option>
-                        <option value="admin">Administrator</option>
-                      </select>
+                      {['admin', 'staff'].includes(user.role) ? (
+                        <>
+                          <label className="sr-only" htmlFor={`role-${user._id}`}>Role for {user.username}</label>
+                          <select id={`role-${user._id}`} className="form-select" value={user.role}
+                            disabled={isMe || busyId === user._id}
+                            onChange={(e) => changeRole(user, e.target.value)}>
+                            <option value="staff">Staff</option>
+                            <option value="admin">Administrator</option>
+                          </select>
+                        </>
+                      ) : (
+                        <span>{ROLE_NAMES[user.role] || user.role}</span>
+                      )}
                     </td>
                     <td>
                       <span className={user.status === 'active' ? 'badge-green' : 'badge-red'}>
@@ -223,6 +322,13 @@ const Users = () => {
             </tbody>
           </table>
         </div>
+        {meta && meta.pages > 1 && (
+          <div className="section-card-body flex items-center gap-3">
+            <button type="button" className="btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+            <span className="text-sm">Page {meta.page} of {meta.pages}</span>
+            <button type="button" className="btn-secondary" disabled={page >= meta.pages} onClick={() => setPage(page + 1)}>Next</button>
+          </div>
+        )}
       </div>
     </div>
   );

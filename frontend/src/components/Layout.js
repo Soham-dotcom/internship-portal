@@ -2,17 +2,46 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   clearAuthSession, getAuthToken, getAuthUser, getAuthYear, getAuthRole, getTokenExpiry, loginUrl,
+  isOfficeRole, isEvaluatorRole,
 } from '../auth/session';
 import { toast } from '../ui/feedback';
 import { getYearSettings, logout } from '../api/axios';
 
 const SIDEBAR_WIDTH = 'w-60';
 
+// Students and evaluators get their own short menus (ROLE_ACCESS_PLAN T13).
+const STUDENT_NAVIGATION = [
+  {
+    group: 'My internship',
+    items: [
+      { name: 'Overview', href: '/me' },
+      { name: 'Weekly reports', href: '/me/weekly-reports' },
+      { name: 'Documents', href: '/me/documents' },
+      { name: 'Results', href: '/me/results' },
+    ],
+  },
+];
+const EVALUATOR_NAVIGATION = [
+  { group: 'Evaluation', items: [{ name: 'My groups', href: '/me/groups' }] },
+];
+
 const navigation = [
   {
     group: 'Overview',
     items: [
       { name: 'Dashboard', href: '/' },
+      { name: 'Cycle dashboard', href: '/cycle' },
+    ],
+  },
+  {
+    group: 'Students & evaluators',
+    items: [
+      { name: "Students' corrections", href: '/change-requests' },
+      { name: 'Documents to review', href: '/document-review' },
+      { name: 'Deadlines', href: '/deadlines' },
+      { name: 'Notices', href: '/notices' },
+      { name: 'Send reminders', href: '/reminders', adminOnly: true },
+      { name: 'Result sheet', href: '/result-sheet' },
     ],
   },
   {
@@ -106,15 +135,19 @@ const Layout = ({ children }) => {
 
   const [yearLock, setYearLock] = useState(null);
   useEffect(() => {
+    // Office only: students and evaluators may not read year settings (each call would
+    // be refused and logged), and their own pages say when something is locked.
+    if (!isOfficeRole(role)) return undefined;
     let active = true;
     getYearSettings()
       .then((response) => { if (active) setYearLock(response.data.data); })
       .catch(() => { if (active) setYearLock(null); }); // banner is informational only
     return () => { active = false; };
-  }, [location.pathname]);
+  }, [location.pathname, role]);
 
+  // Exact match for "/" and "/me", so the overview link isn't lit on every /me page.
   const isActive = (href) =>
-    href === '/' ? location.pathname === '/' : location.pathname.startsWith(href);
+    (href === '/' || href === '/me') ? location.pathname === href : location.pathname.startsWith(href);
 
   return (
     <div className="min-h-screen bg-surface-page flex">
@@ -145,7 +178,8 @@ const Layout = ({ children }) => {
 
         {/* Nav groups */}
         <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
-          {navigation.filter((section) => section.items.some((item) => !item.adminOnly || role === 'admin')).map((section) => (
+          {(role === 'student' ? STUDENT_NAVIGATION : isEvaluatorRole(role) ? EVALUATOR_NAVIGATION : navigation)
+            .filter((section) => section.items.some((item) => !item.adminOnly || role === 'admin')).map((section) => (
             <div key={section.group}>
               <p className="px-3 mb-1 text-xs font-semibold text-slate-500 uppercase tracking-widest">
                 {section.group}
@@ -216,11 +250,14 @@ const Layout = ({ children }) => {
                 )}
                 <span
                   className={role === 'admin' ? 'badge-blue' : 'badge-gray'}
-                  title={role === 'admin'
-                    ? 'Full access, including destructive and configuration actions'
-                    : 'Day-to-day access. Destructive and configuration actions are restricted.'}
+                  title={{
+                    admin: 'Full access, including destructive and configuration actions',
+                    staff: 'Day-to-day access. Destructive and configuration actions are restricted.',
+                  }[role] || 'Your own records only'}
                 >
-                  {role === 'admin' ? 'Admin' : 'Staff'}
+                  {{
+                    admin: 'Admin', staff: 'Staff', student: 'Student', internal_examiner: 'Internal examiner', external_evaluator: 'Industry evaluator',
+                  }[role]}
                 </span>
                 {year && <span className="hidden sm:inline px-2 py-0.5 rounded bg-slate-100">Year {year}</span>}
                 <Link to="/account" className="px-2 py-0.5 rounded hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500">My Account</Link>
