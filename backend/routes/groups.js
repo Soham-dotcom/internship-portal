@@ -1421,4 +1421,31 @@ router.put('/:id', audit('groups.update', (req) => ({ groupId: req.params.id, fi
   }
 });
 
+/**
+ * POST /api/groups/:id/reopen-marks  { field } (office)
+ * Undoes an evaluator's "Submit marks" for one component of one group, so they can
+ * correct it. Audited; the evaluator can submit again afterwards.
+ */
+router.post('/:id/reopen-marks', audit('groups.reopen-marks', (req) => ({
+  groupId: req.params.id, field: String(req.body?.field || ''),
+})), async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: 'Invalid group id' });
+    }
+    const field = String(req.body?.field || '');
+    const Group = getGroupModel(getYearDb(req.year));
+    const result = await Group.updateOne(
+      { _id: req.params.id, 'marksSubmissions.field': field },
+      { $pull: { marksSubmissions: { field } } },
+    );
+    if (result.modifiedCount !== 1) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'That group has no submitted marks for this component.' });
+    }
+    return res.json({ success: true, message: `${field} reopened for the evaluator.` });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 module.exports = router;

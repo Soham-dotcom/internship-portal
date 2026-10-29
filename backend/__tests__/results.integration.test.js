@@ -105,7 +105,7 @@ describe('publishing', () => {
     let entry = null;
     for (let i = 0; i < 150 && !entry; i += 1) {
       // eslint-disable-next-line no-await-in-loop
-      entry = await getAuditLogModel(getSharedDb()).findOne({ action: 'year.results-publish' }).lean();
+      entry = await getAuditLogModel(getSharedDb()).findOne({ action: 'year.results-publish', 'details.published': true }).lean();
       // eslint-disable-next-line no-await-in-loop
       if (!entry) await new Promise((r) => setTimeout(r, 30));
     }

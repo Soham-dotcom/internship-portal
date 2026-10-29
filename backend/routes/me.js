@@ -25,6 +25,11 @@ const { isDocumentKey, labelOf, presentDocuments } = require('../utils/documents
 const { parseHttpsLink } = require('../utils/links');
 const { computeResults } = require('../utils/finalScore');
 const { buildProgress } = require('../utils/progress');
+const mongoose = require('mongoose');
+const { EVALUATOR_ROLES } = require('../models/User');
+const { resolveEvaluator, submissionsOf } = require('../utils/evaluatorScope');
+const { validateMarksUpdate, MARK_FIELDS } = require('../utils/marks');
+const { buildGroupExcelBuffer } = require('../utils/groupRoster');
 
 const router = express.Router();
 
@@ -388,6 +393,161 @@ router.put('/documents/:key', requireRole('student'), audit('me.document.submit'
     return res.json({
       success: true, data: { key, label: labelOf(key), link, status: 'submitted' },
     });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ---------------------------------------------------------------- evaluators
+
+const evaluatorsOnly = requireRole(...EVALUATOR_ROLES);
+const STUDENT_FIELDS_FOR_EVALUATORS = 'uid name branch email companyName internshipTitle';
+const notFound = (res, message = 'Not found.') => res.status(404).json({ success: false, code: 'NOT_FOUND', message });
+const badGroupId = (res) => res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: 'Invalid group id' });
+
+/**
+ * GET /api/me/groups (evaluators): own groups and students, only the fields marking
+ * needs (no phone, pay or other components), with locks and submissions.
+ */
+router.get('/groups', evaluatorsOnly, async (req, res, next) => {
+  try {
+    const scope = await resolveEvaluator(req.user, req.year);
+    if (!scope) return noRecordThisYear(res);
+    const { Group, ownGroupFilter, components } = scope;
+
+    const groups = await Group.find(ownGroupFilter()).select('name students marksSubmissions').sort({ name: 1 }).lean();
+    const ids = groups.flatMap((group) => group.students || []);
+    const [students, settings] = await Promise.all([
+      getInternshipModel(getYearDb(req.year)).find({ _id: { $in: ids } })
+        .select(`${STUDENT_FIELDS_FOR_EVALUATORS} ${components.join(' ')}`).lean(),
+      getYearSettings(req.year),
+    ]);
+    const byId = new Map(students.map((student) => [String(student._id), student])); // binned students drop out here
+
+    return res.json({
+      success: true,
+      data: {
+        components,
+        locks: Object.fromEntries(components.map((field) => [field, isMarksComponentLocked(settings, field)])),
+        groups: groups.map((group) => ({
+          _id: group._id,
+          name: group.name,
+          submitted: submissionsOf(group, components),
+          students: (group.students || []).map((id) => byId.get(String(id))).filter(Boolean).map((student) => ({
+            uid: student.uid,
+            name: student.name || '',
+            branch: student.branch || '',
+            email: student.email || '',
+            companyName: student.companyName || '',
+            internshipTitle: student.internshipTitle || '',
+            marks: Object.fromEntries(components.map((field) => [field, student[field] ?? null])),
+          })),
+        })),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// GET /api/me/groups/:groupId/roster (evaluators): the same Excel they get by email.
+router.get('/groups/:groupId/roster', evaluatorsOnly, audit('me.roster-export', (req) => ({ groupId: req.params.groupId })), async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.groupId)) return badGroupId(res);
+    const scope = await resolveEvaluator(req.user, req.year);
+    if (!scope) return noRecordThisYear(res);
+    const group = await scope.Group.findOne(scope.ownGroupFilter({ _id: req.params.groupId }))
+      .populate('students').populate('externalMentor').populate('internalMentor').lean();
+    if (!group) return notFound(res, 'Group not found.');
+
+    res.setHeader('Content-Disposition', `attachment; filename="${(group.name || 'Group').replace(/[^A-Za-z0-9]+/g, '_')}_students.xlsx"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    return res.send(buildGroupExcelBuffer(group));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * PUT /api/me/students/:uid/marks (evaluators): own components, own students only.
+ * Same range rules as the office; locked marks have no override; a submitted
+ * component is frozen until the office reopens it. Audited old → new.
+ */
+router.put('/students/:uid/marks', evaluatorsOnly, audit('me.marks-update', (req, res) => res.locals.auditDetails || { uid: req.params.uid }), async (req, res, next) => {
+  try {
+    const scope = await resolveEvaluator(req.user, req.year);
+    if (!scope) return noRecordThisYear(res);
+    const { Group, ownGroupFilter, components } = scope;
+
+    // Only mark fields count; anything else in the body is ignored.
+    const sent = Object.keys(req.body || {}).filter((key) => MARK_FIELDS.includes(key));
+    const foreign = sent.filter((field) => !components.includes(field));
+    if (foreign.length) {
+      return res.status(403).json({
+        success: false, code: 'COMPONENT_NOT_ALLOWED', message: `You can't enter ${foreign.join(', ')}.`,
+      });
+    }
+    const { value, error } = validateMarksUpdate(Object.fromEntries(sent.map((field) => [field, req.body[field]])));
+    if (error) return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: error });
+
+    const Internship = getInternshipModel(getYearDb(req.year));
+    const student = await Internship.findOne({ uid: String(req.params.uid) }).select(`uid ${components.join(' ')}`).lean();
+    // Someone else's student and a student who doesn't exist look the same.
+    const group = student && await Group.findOne(ownGroupFilter({ students: student._id })).select('marksSubmissions').lean();
+    if (!student || !group) return notFound(res, 'Student not found in your groups.');
+
+    const fields = Object.keys(value);
+    const submitted = fields.filter((field) => submissionsOf(group, components)[field]);
+    if (submitted.length) {
+      return res.status(409).json({
+        success: false, code: 'MARKS_SUBMITTED', message: `You already submitted ${submitted.join(', ')} for this group. Ask the office to reopen it.`,
+      });
+    }
+    if (!(await ensureMarksWritable(req, res, fields))) return undefined;
+
+    await Internship.updateOne({ _id: student._id }, { $set: value });
+    res.locals.auditDetails = {
+      uid: student.uid,
+      internshipId: String(student._id),
+      changes: fields.filter((field) => student[field] !== value[field])
+        .map((field) => ({ field, from: student[field] ?? null, to: value[field] })),
+    };
+    return res.json({
+      success: true,
+      data: { uid: student.uid, marks: Object.fromEntries(components.map((field) => [field, value[field] ?? student[field] ?? null])) },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/me/groups/:groupId/submit (evaluators): declare own components final for the group.
+router.post('/groups/:groupId/submit', evaluatorsOnly, audit('me.marks-submit', (req, res) => res.locals.auditDetails || { groupId: req.params.groupId }), async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.groupId)) return badGroupId(res);
+    const scope = await resolveEvaluator(req.user, req.year);
+    if (!scope) return noRecordThisYear(res);
+    const { Group, ownGroupFilter, components } = scope;
+
+    const group = await Group.findOne(ownGroupFilter({ _id: req.params.groupId })).select('name marksSubmissions').lean();
+    if (!group) return notFound(res, 'Group not found.');
+    // Only what isn't submitted yet (after the office reopens one component, that one).
+    const open = components.filter((field) => !submissionsOf(group, components)[field]);
+    if (!open.length) {
+      return res.status(409).json({ success: false, code: 'MARKS_SUBMITTED', message: 'Marks for this group were already submitted.' });
+    }
+
+    const now = new Date();
+    // Atomic: applies only if none of these is submitted in the meantime (double-click safe).
+    const updated = await Group.updateOne(
+      ownGroupFilter({ _id: req.params.groupId, 'marksSubmissions.field': { $nin: open } }),
+      { $push: { marksSubmissions: { $each: open.map((field) => ({ field, submittedBy: req.user.username, submittedAt: now })) } } },
+    );
+    if (updated.modifiedCount !== 1) {
+      return res.status(409).json({ success: false, code: 'MARKS_SUBMITTED', message: 'Marks for this group were already submitted.' });
+    }
+    res.locals.auditDetails = { groupId: req.params.groupId, group: group.name, components: open };
+    return res.json({ success: true, data: { group: group.name, submitted: open, submittedAt: now } });
   } catch (error) {
     return next(error);
   }

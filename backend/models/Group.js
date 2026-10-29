@@ -8,7 +8,16 @@ const groupSchema = new mongoose.Schema({
 
   // Mail status tracking
   mailSent: { type: Boolean, default: false },
-  mailSentAt: { type: Date, default: null }
+  mailSentAt: { type: Date, default: null },
+
+  // "Submit marks" (roadmap 7.1): an evaluator declares a component final for this
+  // group; after that only the office can reopen it (POST /api/groups/:id/reopen-marks).
+  marksSubmissions: [{
+    _id: false,
+    field: { type: String, required: true },
+    submittedBy: { type: String, required: true },
+    submittedAt: { type: Date, required: true },
+  }],
 }, {
   timestamps: true
 });
