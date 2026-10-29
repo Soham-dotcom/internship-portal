@@ -2,6 +2,32 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-10-29: Role access, Phase 3 (evaluators)
+
+**Built** (branch `feature/role-access`, not pushed)
+- **T10** `GET /api/me/groups`: an evaluator's own groups and students (name, UID, branch, email,
+  company, title), only their own marks components, with locks and submission status.
+- **T11** Roster download for their own group (the emailed file; builder moved to `utils/groupRoster.js`).
+- **T12** Marks entry for their own students and own components; same range rules as the office;
+  no lock override; audited old → new and visible in the student's History.
+- **T12b** "Submit marks" per group, which the office can reopen per component.
+
+**Tested**
+- Backend: **370 tests** in 39 suites (14 new), green three runs in a row.
+- **The real `server.js`, end to end** (22/22): provision and sign in (email typed in another case) →
+  own groups only, no phone/pay/other components → roster for own group, 404 for another's →
+  marks saved; another evaluator's student 404; the other type's component 403 → submit → edit 409 →
+  office reopens → corrected → evaluator refused office pages → the student's published result
+  shows the evaluator's mark → audited and in History → no student data in the server log.
+
+**Bugs found and fixed**
+- **After the office reopened one component, the evaluator couldn't resubmit**: my first version
+  of "submit" required *none* of their components to be submitted. It now submits only what's open.
+  Caught by reasoning through the reopen flow before running; covered by a test.
+- **A flaky test from last week**: the results test took the first `year.results-publish` audit
+  entry, but a refused request earlier in the file also writes one. Under full-suite load the order
+  varied. It now matches its exact entry; the evaluator test was hardened the same way.
+
 ## 2026-10-22: Role access, Phase 2 (students), plus roadmap v2
 
 **Planned.** Roadmap v2 approved (`ROADMAP.md`): launch in about 2 months; Soham picked dashboard,

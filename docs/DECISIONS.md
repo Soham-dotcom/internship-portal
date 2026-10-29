@@ -5,6 +5,34 @@ Newest first.
 
 ---
 
+## 2026-10-29: Evaluators mark their own students in the portal
+
+**What.** `GET /api/me/groups` (own groups, own students, own components), a roster download,
+`PUT /api/me/students/:uid/marks`, and "Submit marks" per group, which the office can reopen per
+component. Industry evaluators: industry marks + external viva. Faculty: internal viva.
+
+**How "only their own" is enforced.** `utils/evaluatorScope.js` builds every group query from the
+evaluator's own mentor record (`externalMentor` or `internalMentor` = them). A student or group
+outside that filter isn't "forbidden", it simply isn't found: 404 with the same message as a UID
+that doesn't exist, so an evaluator can't probe which UIDs exist. A mark field that belongs to the
+other evaluator type is refused outright (403 `COMPONENT_NOT_ALLOWED`) before anything is saved.
+
+**Submit marks.** Stored on the group as `marksSubmissions: [{field, submittedBy, submittedAt}]`. The
+submit is one conditional update ("only if none of these is submitted yet"), so a double click
+can't record twice. The office reopens one component at a time; resubmitting covers only what
+was reopened.
+
+**Roster.** The download is the same file evaluators get by email, so it includes student phone
+numbers like the email does. If the office ever wants phones out, they go out of both, because
+`utils/groupRoster.js` is now the single builder.
+
+**Rejected.** *Letting evaluators override locks with a reason, as admins can* (the lock exists
+so finished marks stay finished; corrections go through the office). *Checking group membership
+with a separate "is this my student?" query before every write* (scoping the queries themselves
+can't be forgotten).
+
+---
+
 ## 2026-10-22: Final scores calculated on the server, copying the office page's rules exactly
 
 **What.** `utils/finalScore.js` calculates each student's weighted final score. Students see it at

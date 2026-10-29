@@ -261,6 +261,23 @@ In CSV, a name like `=HYPERLINK(...)` runs as a formula when opened in Excel (CS
 string cells in .xlsx are never run as formulas. Where we do produce CSV (temporary passwords),
 risky cells are prefixed with `'`.
 
+## Evaluators (Phase 3)
+
+**Q: How do you stop an evaluator marking a student who isn't theirs?**
+Every query starts from their own record: "groups where externalMentor is me". A student outside
+those groups isn't "forbidden", it's not found, with the same 404 as a UID that doesn't exist. So
+there's nothing to probe, and no separate ownership check that someone could forget.
+
+**Q: Why 404 there but 403 for the wrong marks component?**
+404 hides whether another evaluator's student exists. The component list isn't a secret (the API
+tells the evaluator which components are theirs), so asking for the wrong one is a clear "not
+allowed": 403 `COMPONENT_NOT_ALLOWED`.
+
+**Q: What does "Submit marks" protect against?**
+Late, silent changes after an evaluator says they're done. Once submitted, edits get 409 until the
+office reopens that one component. The submit is a single conditional update, so a double click
+can't record it twice.
+
 ## Failure cases and scaling
 
 **Q: What happens if the database goes down?**

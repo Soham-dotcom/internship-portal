@@ -130,6 +130,10 @@ section 5)._
   office changed that field after the student asked: check it, and talk to the student if needed.
 - **Documents** (`/documents`): open the link, then verify or reject with a note (for example "the
   link asks for access"). If the portal says the document changed, reload: the student sent a new link.
+- **Evaluators' marks:** evaluators enter their own components in the portal and press **Submit marks**
+  per group (the Excel marks import still works too). If an evaluator needs to correct a submitted
+  component, reopen it: `POST /groups/<id>/reopen-marks` with the field. Locked marks stay locked
+  for evaluators; corrections then go through an admin.
 - **Publishing results:** lock the marks components and check the **result sheet**
   (`/results/export`, named `-draft` until published), then publish. Students see their marks
   only after that. Publishing can be withdrawn; locking the year is a separate step.

@@ -264,7 +264,7 @@ shared so the office can open it.
 
 ## 4. Evaluators (`internal_examiner`, `external_evaluator`)
 
-### `GET /me/groups` ⏳
+### `GET /me/groups` ✅
 ```json
 { "success": true, "data": {
   "components": ["external_marks", "external_viva_marks"],
@@ -276,16 +276,19 @@ shared so the office can open it.
       "marks": { "external_marks": 82, "external_viva_marks": null } } ] } ],
   "locks": { "external_marks": false, "external_viva_marks": true } } }
 ```
+Each group also has `_id` and `"submitted": { "external_marks": "2026-04-02T…" | null, … }` (see
+"Submit marks" below).
 - `components`: the only marks this evaluator may enter. External evaluators get `external_marks`
   (0–100) and `external_viva_marks` (0–40); internal examiners get `internal_viva_marks` (0–40).
-- `marks` holds only those components; `null` = not entered yet.
+- `marks` holds only those components, as stored. Note that today a mark that was never entered is
+  stored as `0` (known issue #5), so the page can't tell "not entered" from "zero" yet.
 - `locks[component]: true` → render that column read-only.
 
-### `GET /me/groups/:groupId/roster` ⏳
+### `GET /me/groups/:groupId/roster` ✅
 Downloads the group's Excel roster (`.xlsx`), the same file evaluators receive by email.
-404 if the group isn't theirs.
+404 if the group isn't theirs; 400 for a malformed id. Audited.
 
-### `PUT /me/students/:uid/marks` ⏳
+### `PUT /me/students/:uid/marks` ✅
 Only the caller's `components`; blank or missing means "leave unchanged".
 ```json
 { "external_marks": 82, "external_viva_marks": 31.5 }
@@ -295,6 +298,14 @@ Only the caller's `components`; blank or missing means "leave unchanged".
 - 403 `COMPONENT_NOT_ALLOWED` for a component that isn't theirs.
 - 400 `VALIDATION_FAILED` for an out-of-range value (the whole update is rejected).
 - 423 if that component or the year is locked. Evaluators have no override.
+- 409 `MARKS_SUBMITTED` if they already submitted that component for the student's group.
+
+### `POST /me/groups/:groupId/submit` ✅
+"Submit marks": declares the evaluator's components final for that group. → 200
+`{ "data": { "group": "Group 7", "submitted": ["external_marks", "external_viva_marks"], "submittedAt": "…" } }`.
+After that, edits to those components get 409 `MARKS_SUBMITTED` until the office reopens one;
+submitting again then covers only the reopened component. 409 if nothing is left to submit;
+404 if the group isn't theirs.
 
 ---
 
@@ -339,6 +350,10 @@ unchanged.
   (note required, up to 500 characters). The student sees the note.
 - 400 malformed id · 404 unknown id · 409 already decided · 423 year locked (admins can override
   with a reason, as everywhere).
+
+### Reopen submitted marks (office: `admin`, `staff`) ✅
+`POST /groups/:groupId/reopen-marks` with `{ "field": "external_marks" }` lets the evaluator correct that
+component again. Audited. 404 if that component wasn't submitted for the group.
 
 ### Document review (office: `admin`, `staff`) ✅
 - `GET /documents?status=submitted|verified|rejected` (default `submitted`) → one row per student and

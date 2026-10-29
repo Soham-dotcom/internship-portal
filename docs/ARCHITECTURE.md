@@ -126,6 +126,11 @@ increments `tokenVersion`.
   `weekly_report_data.weekN`, link in `weekly_report_links.weekN`, saved and recounted in one
   pipeline update); a **document checklist** of links on `Internship.documents`, reviewed by the
   office against the exact link it opened (`routes/documents.js`); a progress tracker.
+- *Evaluators (Phase 3):* `utils/evaluatorScope.js` scopes every group query to the evaluator's own
+  mentor record, so another evaluator's group or student is simply "not found". They see their
+  groups, download the roster (`utils/groupRoster.js`, shared with the email), enter only their own
+  components (external: industry marks + external viva; internal: internal viva), and "Submit marks"
+  (`Group.marksSubmissions`), which the office reopens per component.
 - *Results:* `utils/finalScore.js` computes the weighted final score with exactly the office page's
   rules (proven on 1,000 generated students). Students see it only after an admin publishes
   (`POST /api/year-settings/publish-results`); the office's result sheet (`routes/results.js`) uses

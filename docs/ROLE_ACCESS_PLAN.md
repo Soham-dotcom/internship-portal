@@ -83,14 +83,14 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 **Checkpoint B (2026-10-22):** ✅ 356 backend tests · ✅ the real `server.js` walked through every student and office flow on a throwaway database (19/19) · ✅ students can never see another student's data (tests, plus query-string tampering on the real server) · ✅ security review of the diff · ⏳ review with Soham.
 
 ### Phase 3: Evaluators
-- [ ] **T10: `GET /api/me/groups`.** Assigned groups and their students, minimal fields (R11), Recycle Bin students excluded. Works for both evaluator types. *(S)*
-- [ ] **T11: `GET /api/me/groups/:groupId/roster`.** The same Excel as the email (reuses `buildGroupExcelBuffer`); 404 for a group that isn't theirs; export audited. *(S)*
-- [ ] **T12: `PUT /api/me/students/:uid/marks`.** Only the components for their type (Q1); only students in their own groups; `utils/marks.js` ranges; never a lock override; audited old → new.
+- [x] **T10: `GET /api/me/groups`.** Assigned groups and their students, minimal fields (R11), Recycle Bin students excluded. Works for both evaluator types. *(S)*
+- [x] **T11: `GET /api/me/groups/:groupId/roster`.** The same Excel as the email (reuses `buildGroupExcelBuffer`); 404 for a group that isn't theirs; export audited. *(S)*
+- [x] **T12: `PUT /api/me/students/:uid/marks`.** Only the components for their type (Q1); only students in their own groups; `utils/marks.js` ranges; never a lock override; audited old → new.
   *Accept:* marking another evaluator's student → 404; writing a component not theirs → 403; locked component → 423 with no override path. *(M)*
 
-- [ ] **T12b: Submit marks (roadmap 7.1).** An evaluator marks a group's components "submitted"; after that only the office can reopen. The office sees who has and hasn't submitted (feeds the dashboard). *(M)*
+- [x] **T12b: Submit marks (roadmap 7.1).** An evaluator marks a group's components "submitted"; after that only the office can reopen. The office sees who has and hasn't submitted (feeds the dashboard). *(M)*
 
-**Checkpoint C:** evaluator flow end to end; all IDOR/abuse tests green.
+**Checkpoint C (2026-10-29):** ✅ 370 backend tests (3 consecutive green runs) · ✅ the real `server.js` walked through every evaluator flow on a throwaway database (22/22), including an evaluator-entered mark reaching the student's published result and History · ⏳ review with Soham.
 
 ### Phase 4: Test-harness frontend (functional, not a design)
 - [ ] **T13: Session + routing by role.** `session.js` stops coercing roles; after sign-in each role lands on its own home; staff nav hidden for self-service roles; "change your password" page forced on first login; forgot/reset pages. *(M)*
