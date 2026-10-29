@@ -12,7 +12,8 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { getSharedDb, getYearDb, withTransaction } = require('../db/connection');
-const { getUserModel, OFFICE_ROLES } = require('../models/User');
+const { getUserModel, OFFICE_ROLES, SELF_SERVICE_ROLES } = require('../models/User');
+const { containsRegex } = require('../utils/escapeRegex');
 const { requireRole } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { parseYears } = require('../config/years');
@@ -28,7 +29,8 @@ const router = express.Router();
 router.use(requireRole('admin'));
 
 const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
-const PUBLIC_FIELDS = 'username role status allowedYears name email lastLoginAt lockUntil createdAt';
+const PUBLIC_FIELDS = 'username role status allowedYears name email lastLoginAt lockUntil createdAt mustChangePassword';
+const PAGE_SIZE = 50;
 
 const model = () => getUserModel(getSharedDb());
 
@@ -43,6 +45,8 @@ const toPublic = (user) => {
     name: u.name || '',
     email: u.email || '',
     lastLoginAt: u.lastLoginAt || null,
+    neverSignedIn: !u.lastLoginAt,
+    mustChangePassword: Boolean(u.mustChangePassword),
     locked: Boolean(u.lockUntil && new Date(u.lockUntil) > new Date()),
     createdAt: u.createdAt,
   };
@@ -64,12 +68,40 @@ const activeAdminCount = (exceptId) => model().countDocuments({
   role: 'admin', status: 'active', username: { $exists: true }, _id: { $ne: exceptId },
 });
 
-// GET /api/users
+/**
+ * GET /api/users?role=office|student|internal_examiner|external_evaluator|all&search=&page=
+ * Office accounts by default, so hundreds of student accounts never bury them.
+ * 50 per page; meta says how many there are.
+ */
 router.get('/', async (req, res, next) => {
   try {
+    const roleFilter = String(req.query.role || 'office');
+    const roleQuery = {
+      office: { role: { $in: OFFICE_ROLES } },
+      all: {},
+      ...Object.fromEntries(SELF_SERVICE_ROLES.map((r) => [r, { role: r }])),
+    }[roleFilter];
+    if (!roleQuery) {
+      return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: 'Unknown role filter.' });
+    }
+    const search = containsRegex(req.query.search);
     // Legacy records from an older schema have no username and cannot sign in.
-    const users = await model().find({ username: { $exists: true } }).select(PUBLIC_FIELDS).sort({ username: 1 }).lean();
-    return res.json({ success: true, data: users.map(toPublic) });
+    const filter = {
+      username: { $exists: true },
+      ...roleQuery,
+      ...(search ? { $or: [{ username: search }, { name: search }] } : {}),
+    };
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const [total, users] = await Promise.all([
+      model().countDocuments(filter),
+      model().find(filter).select(PUBLIC_FIELDS).sort({ username: 1 })
+        .skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
+    ]);
+    return res.json({
+      success: true,
+      data: users.map(toPublic),
+      meta: { total, page, pageSize: PAGE_SIZE, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)) },
+    });
   } catch (error) {
     return next(error);
   }

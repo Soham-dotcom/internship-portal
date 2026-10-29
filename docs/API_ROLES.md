@@ -344,9 +344,10 @@ who doesn't have one yet: students get username = UID, evaluators username = ema
 - 400 `VALIDATION_FAILED` for an unknown `kind`. 409 if two admins run it at the same moment
   (run it again).
 
-### `GET /users?role=student&search=&page=1` ⏳ (extended)
-The existing list, now filterable by `role` and paginated (`page`, 50 per page). Office accounts are
-unchanged.
+### `GET /users?role=office&search=&page=1` ✅ (extended)
+`role`: `office` (default: admin and staff), `student`, `internal_examiner`, `external_evaluator` or `all`.
+`search` matches username or name. 50 per page. → `{ "data": [{ …, "neverSignedIn": true, "mustChangePassword": true }],
+"meta": { "total": 405, "page": 1, "pageSize": 50, "pages": 9 } }`. 400 for an unknown role.
 
 ### Change requests (office: `admin`, `staff`) ✅
 - `GET /change-requests?status=pending|approved|rejected` (default `pending`, oldest first) →

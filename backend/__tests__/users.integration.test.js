@@ -187,3 +187,41 @@ describe('self-service accounts are kept apart from office accounts', () => {
     expect((await User.findById(pupil._id).lean()).role).toBe('student');
   });
 });
+
+describe('list: filters and paging (ROLE_ACCESS_PLAN T16)', () => {
+  beforeEach(async () => {
+    const students = Array.from({ length: 55 }, (_, i) => ({
+      username: `2022300${String(i).padStart(3, '0')}`, passwordHash: 'x', role: 'student', name: `Student ${i}`,
+      link: { uid: `2022300${String(i).padStart(3, '0')}` }, mustChangePassword: i !== 7,
+      ...(i === 7 ? { lastLoginAt: new Date() } : {}),
+    }));
+    await User.create([...students, { username: 'lead@company.com', passwordHash: 'x', role: 'external_evaluator' }]);
+  });
+
+  it('lists office accounts by default, so students never bury them', async () => {
+    const res = await as(admin).get('/api/users');
+    expect(res.body.data.map((u) => u.username).sort()).toEqual(['helper', 'root']);
+    expect(res.body.meta).toMatchObject({ total: 2, page: 1 });
+  });
+
+  it('filters by role, pages by 50, and marks who never signed in', async () => {
+    const page1 = await as(admin).get('/api/users?role=student');
+    expect(page1.body.data).toHaveLength(50);
+    expect(page1.body.meta).toEqual({ total: 55, page: 1, pageSize: 50, pages: 2 });
+    const page2 = await as(admin).get('/api/users?role=student&page=2');
+    expect(page2.body.data).toHaveLength(5);
+    const seven = page1.body.data.find((u) => u.username === '2022300007');
+    expect(seven).toMatchObject({ neverSignedIn: false, mustChangePassword: false });
+    expect(page1.body.data.find((u) => u.username === '2022300008')).toMatchObject({ neverSignedIn: true, mustChangePassword: true });
+  });
+
+  it('searches username or name, safely', async () => {
+    expect((await as(admin).get('/api/users?role=student&search=Student 12')).body.data.map((u) => u.username)).toEqual(['2022300012']);
+    expect((await as(admin).get('/api/users?role=all&search=lead@')).body.data.map((u) => u.username)).toEqual(['lead@company.com']);
+    expect((await as(admin).get('/api/users?role=all&search=(a%2B)%2B$')).status).toBe(200); // regex is escaped
+  });
+
+  it('refuses an unknown role filter', async () => {
+    expect((await as(admin).get('/api/users?role=superuser')).status).toBe(400);
+  });
+});
