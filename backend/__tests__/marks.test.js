@@ -49,7 +49,9 @@ describe('validateMarksUpdate', () => {
     ['external_marks', 'abc'],
   ])('rejects %s = %p', (field, input) => {
     const { error } = validateMarksUpdate({ [field]: input });
-    expect(error).toMatch(field);
+    // Named the way evaluators and staff see it on screen, not by the database key.
+    expect(error).toContain(MARK_RULES[field].label);
+    expect(error).not.toContain(field);
   });
 
   it('ignores fields that are not marks, so this route cannot edit anything else', () => {

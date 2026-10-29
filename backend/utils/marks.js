@@ -6,12 +6,12 @@
  * attendance / final report are yes-no (1 / 0).
  */
 const MARK_RULES = {
-  meeting_attended: { min: 0, max: 1, integer: true },
-  weekly_reports_completed: { min: 0, max: 52, integer: true },
-  final_report_submitted: { min: 0, max: 1, integer: true },
-  external_marks: { min: 0, max: 100, integer: false },
-  external_viva_marks: { min: 0, max: 40, integer: false },
-  internal_viva_marks: { min: 0, max: 40, integer: false },
+  meeting_attended: { min: 0, max: 1, integer: true, label: 'Meeting attendance' },
+  weekly_reports_completed: { min: 0, max: 52, integer: true, label: 'Weekly reports completed' },
+  final_report_submitted: { min: 0, max: 1, integer: true, label: 'Final report' },
+  external_marks: { min: 0, max: 100, integer: false, label: 'Industry marks' },
+  external_viva_marks: { min: 0, max: 40, integer: false, label: 'External viva' },
+  internal_viva_marks: { min: 0, max: 40, integer: false, label: 'Internal viva' },
 };
 
 const MARK_FIELDS = Object.keys(MARK_RULES);
@@ -32,12 +32,12 @@ const validateMarksUpdate = (body) => {
     const raw = body[field];
     if (raw === undefined || raw === null || raw === '') continue;
 
-    const { min, max, integer } = MARK_RULES[field];
+    const { min, max, integer, label } = MARK_RULES[field];
     const num = Number(raw);
     const wholeOk = !integer || Number.isInteger(num);
     if (!Number.isFinite(num) || num < min || num > max || !wholeOk) {
       const kind = integer ? 'a whole number' : 'a number';
-      return { value: null, error: `${field} must be ${kind} from ${min} to ${max} (received "${raw}").` };
+      return { value: null, error: `${label} must be ${kind} from ${min} to ${max} (received "${raw}").` };
     }
     value[field] = num;
   }

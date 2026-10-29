@@ -98,7 +98,9 @@ const Reminders = () => {
         <div className={batch.status === 'done' ? 'alert-success' : 'alert-info'} role="status">
           {batch.status === 'done' ? 'Finished: ' : 'Sending… '}
           {batch.sent} sent, {batch.failed} failed, of {batch.total}.
-          {batch.failures?.length > 0 && ` Failed: ${batch.failures.map((f) => f.email).join(', ')}`}
+          {batch.failures?.length > 0 && ` Failed: ${batch.failures
+            // "(all)" means the whole batch stopped (e.g. mail not set up), so the reason matters more than a list.
+            .map((f) => (f.email === '(all)' ? `every email (${f.error})` : f.email)).join(', ')}`}
         </div>
       )}
     </div>
