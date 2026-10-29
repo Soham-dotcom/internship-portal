@@ -87,7 +87,7 @@ const Account = () => {
         <div className="section-card-body space-y-4">
           {error && <div className="alert-error" role="alert">{error}</div>}
           {field('current-password', 'Current password', 'current', 'current-password')}
-          {field('new-password', 'New password', 'next', 'new-password', `At least ${MIN_LENGTH} characters, and not containing your username.`)}
+          {field('new-password', 'New password', 'next', 'new-password', `At least ${MIN_LENGTH} characters. A short phrase only you would think of works best; common passwords like "Password@2026" are refused.`)}
           {field('confirm-password', 'Confirm new password', 'confirm', 'new-password')}
           {clientProblem && <p className="text-sm text-amber-700" role="status">{clientProblem}</p>}
           <button type="submit" className="btn-primary" disabled={!canSubmit}>

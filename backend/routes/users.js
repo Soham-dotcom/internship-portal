@@ -213,7 +213,7 @@ router.post('/:id/reset-password', audit('users.reset-password', (req, res) => r
     const user = await model().findById(req.params.id);
     if (!user || !user.username) return res.status(404).json({ success: false, message: 'User not found' });
 
-    const problem = checkPassword(req.body?.newPassword, user.username);
+    const problem = checkPassword(req.body?.newPassword, user.username, { name: user.name });
     if (problem) return res.status(400).json({ success: false, message: problem });
 
     user.passwordHash = await bcrypt.hash(req.body.newPassword, BCRYPT_ROUNDS);

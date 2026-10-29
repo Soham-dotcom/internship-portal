@@ -179,7 +179,7 @@ router.post('/change-password', authRequired, changePasswordLimiter, audit('auth
       return res.status(400).json({ success: false, message: 'Your current password is incorrect.' });
     }
 
-    const problem = checkPassword(newPassword, user.username);
+    const problem = checkPassword(newPassword, user.username, { name: user.name });
     if (problem) {
       return res.status(400).json({ success: false, message: problem });
     }
@@ -289,11 +289,11 @@ router.post('/reset-password', resetPasswordLimiter, audit('auth.reset-password'
     const User = getUserModel(getSharedDb());
     const tokenHash = hashResetToken(token);
     const live = () => ({ 'passwordReset.tokenHash': tokenHash, 'passwordReset.expiresAt': { $gt: new Date() } });
-    const user = await User.findOne({ ...live(), status: { $ne: 'disabled' } }).select('username').lean();
+    const user = await User.findOne({ ...live(), status: { $ne: 'disabled' } }).select('username name').lean();
     if (!user || !user.username) return invalidLink();
     res.locals.resetUsername = user.username;
 
-    const problem = checkPassword(newPassword, user.username);
+    const problem = checkPassword(newPassword, user.username, { name: user.name });
     if (problem) return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: problem });
 
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
