@@ -85,4 +85,14 @@ const sendSystemMail = async ({ to, subject, text, html }) => {
   return transporter.sendMail({ from, to, subject, text, html });
 };
 
-module.exports = { createTransporter, sendSystemMail };
+/**
+ * For many system mails in a row (reminders): one SMTP connection for the batch
+ * instead of one per message.
+ */
+const createSystemSender = () => {
+  const transporter = createTransporter();
+  const from = process.env.MAIL_FROM || process.env.SMTP_USER;
+  return ({ to, subject, text, html }) => transporter.sendMail({ from, to, subject, text, html });
+};
+
+module.exports = { createTransporter, sendSystemMail, createSystemSender };

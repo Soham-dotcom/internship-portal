@@ -378,6 +378,22 @@ Lists show up to 100 items; `total` is the full count. "Overdue" means the offic
 and the item is still missing (or was sent back); without deadlines, nothing is overdue. Reminders
 are sent from exactly these lists.
 
+### Reminders (admin only) ✅
+Sent **only when an admin clicks Send**: never automatic. Groups: `weeklyReports` (overdue weekly
+reports), `documents` (overdue documents), `marks` (evaluators who haven't submitted).
+1. `GET /reminders/preview?groups=weeklyReports,documents,marks` → `{ "recipients": 45, "skippedNoEmail": 2,
+   "alreadyRemindedToday": 10, "dailyLimit": 450, "usedToday": 10, "willSendNow": 35, "deferred": 0,
+   "sample": [{ "email", "name", "items": ["Weekly report: week 2 (overdue)", "Final report (overdue)"] }] }`.
+   Show this, then ask the admin to confirm. Nothing is sent by a preview.
+2. `POST /reminders/send` with `{ "groups": [...] }` → **202** `{ "batchId", "willSendNow", "deferred" }`. One
+   combined email per person goes out in the background. 409 when there's nobody to remind, or the
+   daily limit is reached.
+3. Poll `GET /reminders/batches/:id` → `{ "total", "sent", "failed", "failures": [{ "email", "error" }],
+   "status": "sending" | "done" }`. `GET /reminders/batches` lists the last 20.
+
+Anyone reminded successfully in the last 24 hours is skipped, and at most `dailyLimit` emails are
+attempted per 24 hours (Gmail's limit is about 500), so `deferred` people go out on the next day's click.
+
 ### Notices (office: `admin`, `staff`) ✅
 - `POST /notices` with `{ "title": "…", "body": "…", "audience": "students", "branch": "COMPS" }` → 201.
   Title 1–120 characters, body 1–2,000; `branch` only with `audience: "students"`. Works on a locked year.

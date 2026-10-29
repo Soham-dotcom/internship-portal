@@ -19,8 +19,6 @@ const { DEFAULT_TOTAL_WEEKS } = require('./weeklyReports');
 const LIST_LIMIT = 100;
 const ALL_COMPONENTS = [...COMPONENTS_BY_ROLE.external_evaluator, ...COMPONENTS_BY_ROLE.internal_examiner];
 
-/** A capped list plus the full count, so the page can say "showing 100 of 312". */
-const capped = (items) => ({ total: items.length, items: items.slice(0, LIST_LIMIT) });
 
 const loadCycleInputs = async (year) => {
   const db = getYearDb(year);
@@ -44,9 +42,15 @@ const loadCycleInputs = async (year) => {
   };
 };
 
+/**
+ * @param {object} inputs from loadCycleInputs
+ * @param {{ limit?: number }} [options] list cap for the dashboard; reminders pass Infinity
+ */
 const computeCycleStatus = ({
   students, groups, mentors, totalWeeks, settings, pendingChangeRequests, now = new Date(),
-}) => {
+}, { limit = LIST_LIMIT } = {}) => {
+  // A capped list plus the full count, so the page can say "showing 100 of 312".
+  const capped = (items) => ({ total: items.length, items: items.slice(0, limit) });
   const deadlines = settings.deadlines || {};
   const passed = (key) => deadlines[key] && new Date(deadlines[key]) < now;
   const active = new Set(students.map((s) => String(s._id)));
