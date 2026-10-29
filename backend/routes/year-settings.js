@@ -5,6 +5,7 @@ const { requireRole } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { getYearSettings } = require('../middleware/locks');
 const { MARK_FIELDS } = require('../utils/marks');
+const { validateDeadlines } = require('../utils/deadlines');
 
 const router = express.Router();
 
@@ -19,6 +20,7 @@ const view = (settings) => ({
   resultsPublished: Boolean(settings.resultsPublishedAt),
   resultsPublishedAt: settings.resultsPublishedAt || null,
   resultsPublishedBy: settings.resultsPublishedBy || null,
+  deadlines: settings.deadlines || {},
 });
 
 const readReason = (req) => String(req.body?.reason || '').trim();
@@ -95,6 +97,29 @@ router.put('/marks-locks', requireRole('admin'), audit('marks.lock-change', (req
     });
   } catch (error) {
     return next(error);
+  }
+});
+
+/**
+ * PUT /api/year-settings/deadlines  { deadlines: { week1: "2026-01-12", marks: null, … } } (office)
+ * Sets or removes due dates; untouched keys stay. One bad entry changes nothing.
+ */
+router.put('/deadlines', audit('year.deadlines', (req) => ({
+  keys: Object.keys(req.body?.deadlines || {}).slice(0, 60),
+})), async (req, res, next) => {
+  try {
+    const { set, unset, error } = validateDeadlines(req.body?.deadlines);
+    if (error) return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: error });
+    const update = {};
+    if (Object.keys(set).length) {
+      update.$set = Object.fromEntries(Object.entries(set).map(([key, date]) => [`deadlines.${key}`, date]));
+    }
+    if (unset.length) update.$unset = Object.fromEntries(unset.map((key) => [`deadlines.${key}`, 1]));
+    await model(req).updateOne({ key: 'default' }, { $setOnInsert: { key: 'default' } }, { upsert: true });
+    await model(req).updateOne({ key: 'default' }, update);
+    return res.json({ success: true, data: view(await getYearSettings(req.year)) });
+  } catch (err) {
+    return next(err);
   }
 });
 

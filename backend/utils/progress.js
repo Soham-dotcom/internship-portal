@@ -3,12 +3,20 @@
  * data that already exists. Pure: the route gathers the inputs.
  *
  * Statuses: done · in_progress (started, or waiting for the office) · todo ·
- * attention (the office sent something back; the student must act).
- * Due dates come with deadlines (roadmap 6.2); until then dueAt is null.
+ * attention (the office sent something back, or a deadline has passed).
+ * dueAt is the earliest deadline among what is still open (roadmap 6.2).
  */
 const { presentDocuments } = require('./documents');
+const { isoDay } = require('./deadlines');
 
 const DATE_FIELDS = ['startDate', 'endDate'];
+
+/** Earliest of the given dated items, and whether it has passed. */
+const earliest = (items, now) => {
+  const dated = items.filter((item) => item.due).sort((a, b) => new Date(a.due) - new Date(b.due));
+  if (!dated.length) return null;
+  return { ...dated[0], due: new Date(dated[0].due), overdue: new Date(dated[0].due) < now };
+};
 
 const groupStep = (group) => {
   if (!group) return { status: 'todo', detail: 'You have not been placed in an evaluation group yet.' };
@@ -30,25 +38,40 @@ const datesStep = (student, request) => {
   return { status: 'todo', detail: 'Add your internship start and end dates.' };
 };
 
-const weeklyStep = (student, totalWeeks) => {
+const weeklyStep = (student, totalWeeks, deadlines, now) => {
   const count = Number(student.weekly_reports_completed) || 0;
-  const base = { count, of: totalWeeks };
-  if (count >= totalWeeks) return { ...base, status: 'done', detail: `All ${totalWeeks} weekly reports submitted.` };
+  const summaries = student.weekly_report_data || {};
+  const missing = Array.from({ length: totalWeeks }, (_, i) => i + 1)
+    .filter((week) => !String(summaries[`week${week}`] ?? '').trim());
+  const next = earliest(missing.map((week) => ({ week, due: deadlines[`week${week}`] })), now);
+  const base = { count, of: totalWeeks, dueAt: next ? next.due : null };
+
+  if (!missing.length || count >= totalWeeks) {
+    return { ...base, dueAt: null, status: 'done', detail: `All ${totalWeeks} weekly reports submitted.` };
+  }
+  if (next?.overdue) {
+    return { ...base, status: 'attention', detail: `Week ${next.week} was due on ${isoDay(next.due)}. ${count} of ${totalWeeks} submitted.` };
+  }
   if (count > 0) return { ...base, status: 'in_progress', detail: `${count} of ${totalWeeks} weekly reports submitted.` };
   return { ...base, status: 'todo', detail: `No weekly reports yet (0 of ${totalWeeks}).` };
 };
 
-const documentsStep = (student) => {
+const documentsStep = (student, deadlines, now) => {
   const documents = presentDocuments(student);
   const accepted = documents.filter((doc) => doc.status === 'verified' || doc.status === 'imported');
   const rejected = documents.filter((doc) => doc.status === 'rejected');
-  const base = { count: accepted.length, of: documents.length };
+  // Still the student's job: missing or sent back (a submitted one waits on the office).
+  const open = documents.filter((doc) => doc.status === 'missing' || doc.status === 'rejected');
+  const next = earliest(open.map((doc) => ({ label: doc.label, due: deadlines[doc.key] })), now);
+  const base = { count: accepted.length, of: documents.length, dueAt: next ? next.due : null };
+
   if (rejected.length) {
     return {
       ...base, status: 'attention', detail: `Sent back by the office: ${rejected.map((doc) => doc.label).join(', ')}. Fix and submit again.`,
     };
   }
-  if (accepted.length === documents.length) return { ...base, status: 'done', detail: 'All documents accepted.' };
+  if (next?.overdue) return { ...base, status: 'attention', detail: `${next.label} was due on ${isoDay(next.due)}.` };
+  if (accepted.length === documents.length) return { ...base, dueAt: null, status: 'done', detail: 'All documents accepted.' };
   if (documents.some((doc) => doc.status !== 'missing')) {
     return { ...base, status: 'in_progress', detail: `${accepted.length} of ${documents.length} documents accepted.` };
   }
@@ -66,16 +89,20 @@ const resultsStep = (published) => (published
  * @param {object|null} input.request their latest change request
  * @param {number} input.totalWeeks
  * @param {boolean} input.published  whether results are published
+ * @param {object} [input.deadlines] YearSettings.deadlines
+ * @param {Date} [input.now]
  */
-const buildProgress = ({ student, group, request, totalWeeks, published }) => {
+const buildProgress = ({
+  student, group, request, totalWeeks, published, deadlines = {}, now = new Date(),
+}) => {
   const steps = [
     { key: 'record', label: 'Internship record', status: 'done', detail: 'Your internship record is on file.' },
     { key: 'group', label: 'Evaluation group', ...groupStep(group) },
     { key: 'dates', label: 'Internship dates', ...datesStep(student, request) },
-    { key: 'weeklyReports', label: 'Weekly reports', ...weeklyStep(student, totalWeeks) },
-    { key: 'documents', label: 'Documents', ...documentsStep(student) },
+    { key: 'weeklyReports', label: 'Weekly reports', ...weeklyStep(student, totalWeeks, deadlines, now) },
+    { key: 'documents', label: 'Documents', ...documentsStep(student, deadlines, now) },
     { key: 'results', label: 'Results', ...resultsStep(published) },
-  ].map((step) => ({ ...step, dueAt: null }));
+  ].map((step) => ({ ...step, dueAt: step.dueAt ?? null }));
 
   return {
     steps,

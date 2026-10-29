@@ -24,6 +24,9 @@ const yearSettingsSchema = new mongoose.Schema({
   resultsPublishedAt: { type: Date, default: null },
   resultsPublishedBy: { type: String, default: null },
 
+  // Due dates set by the office (utils/deadlines.js): { week1: Date, finalReport: Date, marks: Date, … }.
+  deadlines: { type: mongoose.Schema.Types.Mixed, default: {} },
+
   marksLocks: [{
     _id: false,
     field: { type: String, enum: MARK_FIELDS, required: true },

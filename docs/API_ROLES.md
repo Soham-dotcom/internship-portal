@@ -215,8 +215,8 @@ The student's home-page tracker, worked out by the server:
   "summary": { "done": 1, "total": 6 } } }
 ```
 Statuses: `done` · `in_progress` (started, or waiting for the office) · `todo` · `attention` (the office
-sent something back; highlight it). `detail` is safe to show as-is. `dueAt` fills in once the office
-sets deadlines (⏳).
+sent something back, or a deadline passed; highlight it). `detail` is safe to show as-is. `dueAt` is
+the earliest office deadline among what is still open (weekly reports, documents), or `null`.
 
 ### `GET /me/documents` ✅
 ```json
@@ -278,6 +278,7 @@ shared so the office can open it.
 ```
 Each group also has `_id` and `"submitted": { "external_marks": "2026-04-02T…" | null, … }` (see
 "Submit marks" below).
+- `marksDueAt`: when the office wants marks in (or `null`).
 - `components`: the only marks this evaluator may enter. External evaluators get `external_marks`
   (0–100) and `external_viva_marks` (0–40); internal examiners get `internal_viva_marks` (0–40).
 - `marks` holds only those components, as stored. Note that today a mark that was never entered is
@@ -350,6 +351,12 @@ unchanged.
   (note required, up to 500 characters). The student sees the note.
 - 400 malformed id · 404 unknown id · 409 already decided · 423 year locked (admins can override
   with a reason, as everywhere).
+
+### Deadlines (office: `admin`, `staff`) ✅
+`PUT /year-settings/deadlines` with `{ "deadlines": { "week1": "2026-01-12", "finalReport": "2026-05-30", "marks": "2026-06-05", "week2": null } }`.
+Keys: `week1`…`week52`, `offerLetter`, `joiningLetter`, `completionCertificate`, `finalReport`, `marks`.
+`null` removes one; keys not sent stay. One bad key or date → 400 and nothing changes. `GET /year-settings`
+returns `deadlines`. Students see them through `/me/progress`, evaluators as `marksDueAt`.
 
 ### Reopen submitted marks (office: `admin`, `staff`) ✅
 `POST /groups/:groupId/reopen-marks` with `{ "field": "external_marks" }` lets the evaluator correct that

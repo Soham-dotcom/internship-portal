@@ -335,7 +335,7 @@ router.get('/progress', requireRole('student'), async (req, res, next) => {
     return res.json({
       success: true,
       data: buildProgress({
-        student, group, request, totalWeeks, published: Boolean(settings.resultsPublishedAt),
+        student, group, request, totalWeeks, published: Boolean(settings.resultsPublishedAt), deadlines: settings.deadlines || {},
       }),
     });
   } catch (error) {
@@ -428,6 +428,7 @@ router.get('/groups', evaluatorsOnly, async (req, res, next) => {
       success: true,
       data: {
         components,
+        marksDueAt: settings.deadlines?.marks || null,
         locks: Object.fromEntries(components.map((field) => [field, isMarksComponentLocked(settings, field)])),
         groups: groups.map((group) => ({
           _id: group._id,
