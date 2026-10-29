@@ -360,6 +360,24 @@ unchanged.
 - 400 malformed id · 404 unknown id · 409 already decided · 423 year locked (admins can override
   with a reason, as everywhere).
 
+### Cycle dashboard (office: `admin`, `staff`) ✅
+`GET /dashboard` →
+```json
+{ "stages": { "students": 410, "grouped": 402, "groups": 41, "groupsWithBothEvaluators": 39, "groupsMailed": 35,
+              "marksSubmitted": { "external_marks": 12, "external_viva_marks": 12, "internal_viva_marks": 20 },
+              "resultsPublished": false },
+  "queues": { "changeRequests": 4, "documentsToReview": 17 },
+  "attention": {
+    "studentsWithoutGroup":    { "total": 8, "items": [{ "uid", "name", "email", "branch" }] },
+    "groupsWithoutEvaluators": { "total": 2, "items": [{ "groupId", "name", "missing": ["internal"] }] },
+    "marksNotSubmitted":       { "total": 29, "items": [{ "groupId", "name", "evaluator": { "name", "email", "role" }, "components": [] }] },
+    "overdueWeeklyReports":    { "total": 37, "items": [{ "uid", "name", "email", "branch", "weeks": [2, 3] }] },
+    "overdueDocuments":        { "total": 12, "items": [{ "uid", "name", "email", "branch", "documents": ["Final report"] }] } } }
+```
+Lists show up to 100 items; `total` is the full count. "Overdue" means the office's deadline has passed
+and the item is still missing (or was sent back); without deadlines, nothing is overdue. Reminders
+are sent from exactly these lists.
+
 ### Notices (office: `admin`, `staff`) ✅
 - `POST /notices` with `{ "title": "…", "body": "…", "audience": "students", "branch": "COMPS" }` → 201.
   Title 1–120 characters, body 1–2,000; `branch` only with `audience: "students"`. Works on a locked year.
