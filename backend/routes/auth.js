@@ -1,6 +1,9 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const {
+  setSessionCookie, clearSessionCookie, SESSION_HOURS, SESSION_MS,
+} = require('../utils/sessionCookie');
 const { getSharedDb } = require('../db/connection');
 const { getUserModel } = require('../models/User');
 const { parseYears } = require('../config/years');
@@ -137,13 +140,16 @@ router.post('/login', audit('auth.login', (req, res) => ({
         tv: user.tokenVersion || 0,
       },
       process.env.JWT_SECRET,
-      { expiresIn: '12h' }
+      { expiresIn: `${SESSION_HOURS}h` }
     );
+    // The token goes only into the httpOnly cookie: page scripts never see it.
+    setSessionCookie(res, token);
 
     res.json({
       success: true,
       data: {
-        token,
+        // When the session ends, so the page can warn in time.
+        expiresAt: new Date(Date.now() + SESSION_MS).toISOString(),
         username: user.username,
         role: user.role,
         year,
@@ -191,6 +197,7 @@ router.post('/change-password', authRequired, changePasswordLimiter, audit('auth
     user.tokenVersion = (user.tokenVersion || 0) + 1;
     user.mustChangePassword = false; // a password only its owner knows
     await user.save();
+    clearSessionCookie(res);
 
     return res.json({ success: true, message: 'Password changed. Please sign in again with your new password.' });
   } catch (error) {
@@ -203,7 +210,13 @@ router.post('/change-password', authRequired, changePasswordLimiter, audit('auth
  * account holds (all devices, all years), because a stateless JWT cannot be
  * revoked individually without a server-side token list.
  */
-router.post('/logout', authRequired, audit('auth.logout'), async (req, res, next) => {
+// The cookie is cleared first, so even a request whose session already ended removes it.
+const clearCookieFirst = (req, res, next) => {
+  clearSessionCookie(res);
+  next();
+};
+
+router.post('/logout', clearCookieFirst, authRequired, audit('auth.logout'), async (req, res, next) => {
   try {
     const User = getUserModel(getSharedDb());
     await User.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } });

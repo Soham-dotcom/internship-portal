@@ -24,8 +24,11 @@ const loadCycleInputs = async (year) => {
   const db = getYearDb(year);
   const [students, groups, external, internal, evaluation, settings, pendingChangeRequests] = await Promise.all([
     getInternshipModel(db).find({})
-      .select('uid name email branch weekly_report_data weekly_reports_completed documents documentLink').lean(),
-    getGroupModel(db).find({}).select('name students externalMentor internalMentor mailSent marksSubmissions').lean(),
+      // Sorted, so the lists (and the reminders built from them) come out in a stable order.
+      .select('uid name email branch weekly_report_data weekly_reports_completed documents documentLink')
+      .sort({ uid: 1 }).lean(),
+    getGroupModel(db).find({}).select('name students externalMentor internalMentor mailSent marksSubmissions')
+      .sort({ name: 1, _id: 1 }).lean(),
     getMentorModel(db).find({}).select('name email').lean(),
     getInternalMentorModel(db).find({}).select('name email').lean(),
     getEvaluationSettingsModel(db).findOne({ key: 'default' }).select('totalWeeks').lean(),

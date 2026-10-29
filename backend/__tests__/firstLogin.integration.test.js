@@ -7,6 +7,7 @@
  */
 const express = require('express');
 const request = require('supertest');
+const { tokenOf } = require('../testHelpers/sessionToken');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
@@ -89,14 +90,14 @@ describe('sign-in tells the client a change is required', () => {
 
 describe('until the temporary password is changed', () => {
   it('GET /api/me works and says so', async () => {
-    const { token } = (await login('2022300001', TEMP)).body.data;
+    const token = tokenOf(await login('2022300001', TEMP));
     const res = await withToken(token).get('/api/me');
     expect(res.status).toBe(200);
     expect(res.body.data.mustChangePassword).toBe(true);
   });
 
   it('everything else answers 403 PASSWORD_CHANGE_REQUIRED', async () => {
-    const { token } = (await login('2022300001', TEMP)).body.data;
+    const token = tokenOf(await login('2022300001', TEMP));
     for (const url of ['/api/me/internship', '/api/me/weekly-reports', '/api/internships']) {
       // eslint-disable-next-line no-await-in-loop
       const res = await withToken(token).get(url);
@@ -106,32 +107,32 @@ describe('until the temporary password is changed', () => {
   });
 
   it('changing the password clears the requirement, ends the old session, and the new one works', async () => {
-    const { token } = (await login('2022300001', TEMP)).body.data;
+    const token = tokenOf(await login('2022300001', TEMP));
     const changed = await withToken(token).post('/api/auth/change-password', { currentPassword: TEMP, newPassword: NEW_PASS });
     expect(changed.status).toBe(200);
     expect((await withToken(token).get('/api/me')).status).toBe(401);
 
     const again = await login('2022300001', NEW_PASS);
     expect(again.body.data.mustChangePassword).toBe(false);
-    expect((await withToken(again.body.data.token).get('/api/me')).body.data.mustChangePassword).toBe(false);
+    expect((await withToken(tokenOf(again)).get('/api/me')).body.data.mustChangePassword).toBe(false);
   });
 
   it('logout still works', async () => {
-    const { token } = (await login('2022300001', TEMP)).body.data;
+    const token = tokenOf(await login('2022300001', TEMP));
     expect((await withToken(token).post('/api/auth/logout')).status).toBe(200);
   });
 });
 
 describe('an admin password reset also forces a change', () => {
   it('the reset password works once, then must be replaced', async () => {
-    const admin = (await login('alice', PASS)).body.data.token;
+    const admin = tokenOf(await login('alice', PASS));
     const helper = await User.findOne({ username: 'helper' }).lean();
     const reset = await withToken(admin).post(`/api/users/${helper._id}/reset-password`, { newPassword: 'office handed this out' });
     expect(reset.status).toBe(200);
 
     const signedIn = await login('helper', 'office handed this out');
     expect(signedIn.body.data.mustChangePassword).toBe(true);
-    const blocked = await withToken(signedIn.body.data.token).get('/api/year-settings');
+    const blocked = await withToken(tokenOf(signedIn)).get('/api/year-settings');
     expect(blocked.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
   });
 });

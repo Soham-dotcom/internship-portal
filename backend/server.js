@@ -36,7 +36,9 @@ const PORT = process.env.PORT || 5000;
 
 // Render terminates TLS at its proxy. Without this, express-rate-limit sees every
 // request as coming from the same proxy IP and req.secure is always false.
-app.set('trust proxy', 1);
+// TRUST_PROXY_HOPS: proxies in front of Express (Render = 1; Vercel's /api rewrite in
+// front of Render may add one; measure on staging before changing it).
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS) || 1);
 
 // This API is consumed by a separate SPA origin and never renders HTML itself,
 // so the restrictive default CSP is safe here.
@@ -76,7 +78,8 @@ const corsOptions = {
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   // X-Lock-Override-Reason: an admin's reason for changing locked data (see middleware/locks.js).
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Lock-Override-Reason'],
+  // X-CSRF-Protection: required on cookie-authenticated writes (see utils/sessionCookie.js).
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Lock-Override-Reason', 'X-CSRF-Protection'],
 };
 
 // Middleware

@@ -7,6 +7,7 @@
  */
 const express = require('express');
 const request = require('supertest');
+const { tokenOf } = require('../testHelpers/sessionToken');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
@@ -153,7 +154,7 @@ describe('POST /api/auth/reset-password', () => {
   };
 
   it('sets the new password, ends old sessions, clears must-change and the lockout', async () => {
-    const session = (await login('asha', OLD)).body.data.token;
+    const session = tokenOf(await login('asha', OLD));
     const token = await linkFor('asha');
 
     const res = await reset(token);

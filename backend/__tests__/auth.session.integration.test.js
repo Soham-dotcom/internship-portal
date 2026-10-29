@@ -7,6 +7,7 @@
  */
 const express = require('express');
 const request = require('supertest');
+const { tokenOf } = require('../testHelpers/sessionToken');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
@@ -63,16 +64,16 @@ beforeEach(async () => {
 describe('session lifecycle', () => {
   it('a freshly issued token works', async () => {
     const app = buildApp();
-    const { body } = await login(app);
-    const res = await request(app).get('/api/me').set('Authorization', `Bearer ${body.data.token}`);
+    const loggedIn = await login(app);
+    const res = await request(app).get('/api/me').set('Authorization', `Bearer ${tokenOf(loggedIn)}`);
     expect(res.status).toBe(200);
     expect(res.body.role).toBe('admin');
   });
 
   it('logout invalidates the token immediately', async () => {
     const app = buildApp();
-    const { body } = await login(app);
-    const auth = { Authorization: `Bearer ${body.data.token}` };
+    const loggedIn = await login(app);
+    const auth = { Authorization: `Bearer ${tokenOf(loggedIn)}` };
 
     const out = await request(app).post('/api/auth/logout').set(auth);
     expect(out.status).toBe(200);
@@ -84,19 +85,19 @@ describe('session lifecycle', () => {
   it('logging in again after logout gives a working token', async () => {
     const app = buildApp();
     const first = await login(app);
-    await request(app).post('/api/auth/logout').set('Authorization', `Bearer ${first.body.data.token}`);
+    await request(app).post('/api/auth/logout').set('Authorization', `Bearer ${tokenOf(first)}`);
 
     const second = await login(app);
-    const res = await request(app).get('/api/me').set('Authorization', `Bearer ${second.body.data.token}`);
+    const res = await request(app).get('/api/me').set('Authorization', `Bearer ${tokenOf(second)}`);
     expect(res.status).toBe(200);
   });
 
   it('disabling an account cuts off its existing token on the next request', async () => {
     const app = buildApp();
-    const { body } = await login(app);
+    const loggedIn = await login(app);
     await User.updateOne({ username: 'alice' }, { $set: { status: 'disabled' } });
 
-    const res = await request(app).get('/api/me').set('Authorization', `Bearer ${body.data.token}`);
+    const res = await request(app).get('/api/me').set('Authorization', `Bearer ${tokenOf(loggedIn)}`);
     expect(res.status).toBe(401);
   });
 
@@ -107,27 +108,27 @@ describe('session lifecycle', () => {
 
     it('refuses a wrong current password and changes nothing', async () => {
       const app = buildApp();
-      const { body } = await login(app);
-      const res = await change(app, body.data.token, { currentPassword: 'wrong guess here', newPassword: NEW_PASSWORD });
+      const loggedIn = await login(app);
+      const res = await change(app, tokenOf(loggedIn), { currentPassword: 'wrong guess here', newPassword: NEW_PASSWORD });
       expect(res.status).toBe(400);
       expect((await login(app)).status).toBe(200); // old password still works
     });
 
     it('refuses a weak new password', async () => {
       const app = buildApp();
-      const { body } = await login(app);
-      const res = await change(app, body.data.token, { currentPassword: PASSWORD, newPassword: 'short' });
+      const loggedIn = await login(app);
+      const res = await change(app, tokenOf(loggedIn), { currentPassword: PASSWORD, newPassword: 'short' });
       expect(res.status).toBe(400);
       expect(res.body.message).toMatch(/12/);
     });
 
     it('changes the password and signs out every existing session', async () => {
       const app = buildApp();
-      const { body } = await login(app);
-      const res = await change(app, body.data.token, { currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
+      const loggedIn = await login(app);
+      const res = await change(app, tokenOf(loggedIn), { currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
       expect(res.status).toBe(200);
 
-      expect((await request(app).get('/api/me').set('Authorization', `Bearer ${body.data.token}`)).status).toBe(401);
+      expect((await request(app).get('/api/me').set('Authorization', `Bearer ${tokenOf(loggedIn)}`)).status).toBe(401);
       expect((await login(app)).status).toBe(401); // old password no longer works
       const fresh = await request(app).post('/api/auth/login').send({ username: 'alice', password: NEW_PASSWORD, year: '2026' });
       expect(fresh.status).toBe(200);
@@ -141,8 +142,8 @@ describe('session lifecycle', () => {
 
   it('demoting an admin removes admin access without waiting for token expiry', async () => {
     const app = buildApp();
-    const { body } = await login(app);
-    const auth = { Authorization: `Bearer ${body.data.token}` };
+    const loggedIn = await login(app);
+    const auth = { Authorization: `Bearer ${tokenOf(loggedIn)}` };
     expect((await request(app).post('/api/admin-only').set(auth)).status).toBe(200);
 
     await User.updateOne({ username: 'alice' }, { $set: { role: 'staff' } });

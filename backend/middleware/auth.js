@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { readRequestToken, needsCsrfHeader, CSRF_HEADER } = require('../utils/sessionCookie');
 const mongoose = require('mongoose');
 const { parseYears } = require('../config/years');
 const { getSharedDb } = require('../db/connection');
@@ -29,8 +30,8 @@ const defaultFindUser = (id) => {
  * `findUser` is injectable so tests can run without a database.
  */
 const createAuthRequired = ({ findUser = defaultFindUser } = {}) => async (req, res, next) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  // The browser sends the httpOnly session cookie; scripts and tests may send a Bearer header.
+  const { token, via } = readRequestToken(req);
 
   if (!token) {
     return res.status(401).json({ success: false, message: 'Missing authorization token' });
@@ -81,6 +82,15 @@ const createAuthRequired = ({ findUser = defaultFindUser } = {}) => async (req, 
     mustChangePassword: Boolean(user.mustChangePassword),
   };
   req.year = payload.year;
+
+  // Checked after the session, so a stale cookie gets "session ended" rather than a CSRF error.
+  if (needsCsrfHeader(req, via)) {
+    return res.status(403).json({
+      success: false,
+      code: 'CSRF_CHECK_FAILED',
+      message: `This request is missing the ${CSRF_HEADER} header. Reload the page and try again.`,
+    });
+  }
 
   return next();
 };

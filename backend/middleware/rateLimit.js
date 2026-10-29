@@ -1,5 +1,6 @@
 const rateLimit = require('express-rate-limit');
 const jwt = require('jsonwebtoken');
+const { readRequestToken } = require('../utils/sessionCookie');
 
 /**
  * Rate limits, designed around one fact: a whole campus reaches the portal through
@@ -65,10 +66,10 @@ const SUBJECT = Symbol('rateLimitSubject');
 const signedInSubject = (req) => {
   if (!(SUBJECT in req)) {
     let subject = null;
-    const header = req.headers.authorization || '';
-    if (header.startsWith('Bearer ')) {
+    const { token } = readRequestToken(req);
+    if (token) {
       try {
-        subject = jwt.verify(header.slice(7), process.env.JWT_SECRET)?.sub || null;
+        subject = jwt.verify(token, process.env.JWT_SECRET)?.sub || null;
       } catch {
         subject = null; // expired or forged: treated as anonymous, so it can't buy a fresh allowance
       }
