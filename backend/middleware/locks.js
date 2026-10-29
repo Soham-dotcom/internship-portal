@@ -73,8 +73,9 @@ const isReadOnlyRequest = (req) => {
   return false;
 };
 
-// Not year data: lock management, the shared sender-email list, the audit trail and accounts.
-const EXEMPT_PREFIXES = ['/year-settings', '/sender-emails', '/audit-logs', '/users'];
+// Not year data: lock management, the shared sender-email list, the audit trail, accounts,
+// and announcements ("results are out" naturally comes after the year is locked).
+const EXEMPT_PREFIXES = ['/year-settings', '/sender-emails', '/audit-logs', '/users', '/notices'];
 
 /** Mounted on /api after authentication: refuses writes to a locked year. */
 const enforceYearLock = async (req, res, next) => {

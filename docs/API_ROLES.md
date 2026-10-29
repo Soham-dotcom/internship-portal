@@ -129,6 +129,14 @@ not an error. Office accounts get `record: null`.
 
 ---
 
+### `GET /me/notices` ✅ (students and evaluators)
+Active office announcements for the caller, newest first (up to 50):
+`[{ "_id", "title", "body", "audience": "all" | "students" | "evaluators", "branch": "COMPS" | null, "createdAt" }]`.
+Students see `all`, `students` and their own branch's; evaluators see `all` and `evaluators`.
+**`body` is plain text: render it as text (keep line breaks), never as HTML.**
+
+---
+
 ## 3. Student (`role: student`)
 
 ### `GET /me/internship` ✅
@@ -351,6 +359,12 @@ unchanged.
   (note required, up to 500 characters). The student sees the note.
 - 400 malformed id · 404 unknown id · 409 already decided · 423 year locked (admins can override
   with a reason, as everywhere).
+
+### Notices (office: `admin`, `staff`) ✅
+- `POST /notices` with `{ "title": "…", "body": "…", "audience": "students", "branch": "COMPS" }` → 201.
+  Title 1–120 characters, body 1–2,000; `branch` only with `audience: "students"`. Works on a locked year.
+- `GET /notices`: all of the year's notices, archived included (`archivedAt`).
+- `POST /notices/:id/archive` hides one from everyone.
 
 ### Deadlines (office: `admin`, `staff`) ✅
 `PUT /year-settings/deadlines` with `{ "deadlines": { "week1": "2026-01-12", "finalReport": "2026-05-30", "marks": "2026-06-05", "week2": null } }`.

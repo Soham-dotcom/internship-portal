@@ -30,6 +30,7 @@ const { EVALUATOR_ROLES } = require('../models/User');
 const { resolveEvaluator, submissionsOf } = require('../utils/evaluatorScope');
 const { validateMarksUpdate, MARK_FIELDS } = require('../utils/marks');
 const { buildGroupExcelBuffer } = require('../utils/groupRoster');
+const { getNoticeModel } = require('../models/Notice');
 
 const router = express.Router();
 
@@ -393,6 +394,33 @@ router.put('/documents/:key', requireRole('student'), audit('me.document.submit'
     return res.json({
       success: true, data: { key, label: labelOf(key), link, status: 'submitted' },
     });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * GET /api/me/notices (students, evaluators): active office notices meant for the
+ * caller: everyone, their role, and (students) their own branch.
+ */
+router.get('/notices', requireRole(...SELF_SERVICE_ROLES), async (req, res, next) => {
+  try {
+    let filter;
+    if (req.user.role === 'student') {
+      const student = await resolveOwnRecord(req.user, req.year);
+      filter = {
+        $or: [
+          { audience: 'all' },
+          { audience: 'students', branch: null },
+          ...(student?.branch ? [{ audience: 'students', branch: student.branch }] : []),
+        ],
+      };
+    } else {
+      filter = { audience: { $in: ['all', 'evaluators'] } };
+    }
+    const notices = await getNoticeModel(getYearDb(req.year)).find({ ...filter, archivedAt: null })
+      .select('title body audience branch createdAt').sort({ createdAt: -1 }).limit(50).lean();
+    return res.json({ success: true, data: notices });
   } catch (error) {
     return next(error);
   }
