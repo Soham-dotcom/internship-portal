@@ -153,6 +153,17 @@ the other team's pages will replace them._
   `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` set to empty, and test data
   must use `@example.com` addresses. The repo `.env` holds the real sending account.
 
+## 3d. Deploying the cookie sign-in (one release, in this order)
+
+1. Render: set `NODE_ENV=production` (makes the cookie `Secure`) and keep `FRONTEND_URL` as the
+   Vercel address. Leave `TRUST_PROXY_HOPS` unset (1) until staging has measured it.
+2. Vercel: set `REACT_APP_API_URL=/api`, so the browser calls the API through the
+   `vercel.json` rewrite on its own domain, then redeploy.
+3. Check: sign in, reload the page (still signed in), sign out. In the browser's dev tools,
+   Application → Local Storage must hold no token, and the `spit_session` cookie must show HttpOnly.
+4. If sign-in loops back to the login page, the cookie isn't arriving: usually step 2 wasn't
+   redeployed, so the browser still calls onrender.com directly.
+
 ## 4. Finalising a year (locks)
 
 In the portal, as an admin: **Locks & Finalisation**.

@@ -32,7 +32,8 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Why it is built this way:
 
 - **Roles:** `admin` can do everything. `staff` cannot bulk-delete, change evaluation weights or
   store mail credentials. Enforced by the server, not just hidden in the UI.
-- **Sessions:** disabling, demoting or logging out takes effect on the next request.
+- **Sessions:** an httpOnly cookie (page scripts can't read it) with a CSRF header on writes;
+  disabling, demoting or logging out takes effect on the next request.
 - **Self-service roles** (students, examiners, evaluators) reach `/api/me` and nothing else: one
   default-deny gate, tested against every office route. Their accounts are bulk-provisioned with
   one-time temporary passwords that must be changed at first sign-in; "forgot password" sends a

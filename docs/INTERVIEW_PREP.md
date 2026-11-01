@@ -301,6 +301,29 @@ mail settings and test data uses `example.com`. Good story for "tell me about a 
 Another team owns the real UI. These pages are a test harness that proves every API works in a
 real browser; design effort here would be thrown away.
 
+## Before real users (Phase 5)
+
+**Q: Where do you keep the session token, and why?**
+In an httpOnly cookie. It used to be in `localStorage`, where any injected script could read it and
+reuse it elsewhere. Scripts can't read an httpOnly cookie at all. The API is proxied through the
+frontend's domain (a Vercel rewrite), so the cookie is first-party; Safari blocks third-party ones.
+
+**Q: Cookies are sent automatically. What about CSRF?**
+Two locks. `SameSite=Lax` means another site's form POST doesn't carry the cookie. And every
+cookie-authenticated write must send `X-CSRF-Protection: 1`: another site can't add a custom header
+without a CORS preflight, and our CORS allowlist refuses it. Tested: same request without the header
+is 403, with it 201.
+
+**Q: Why not make users pick complex passwords?**
+NIST 800-63B says length plus a block list beats complexity rules. So: 12+ characters, and we refuse
+the guessable ones: all digits, keyboard runs, and passwords that are just common or local words
+plus a year, like "Spit@2026intern".
+
+**Q: How do you handle `npm audit` warnings?**
+By reachability. Everything that runs on the server or ships to the browser is fixed (0 runtime
+findings). The rest is in Create React App's build tooling, which never reaches users, and the only
+fix is migrating off CRA, so it's documented and deferred, not force-"fixed" into a broken build.
+
 ## Failure cases and scaling
 
 **Q: What happens if the database goes down?**

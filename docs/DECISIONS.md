@@ -5,6 +5,38 @@ Newest first.
 
 ---
 
+## 2026-11-02: Sessions in an httpOnly cookie, served through a Vercel rewrite, with a CSRF header
+
+**What.** Sign-in sets `spit_session` (HttpOnly, SameSite=Lax, Path=/api, Secure in production,
+12 h) and no longer returns the token. Every cookie-authenticated write must carry
+`X-CSRF-Protection: 1`. Vercel forwards `/api/*` to Render, so the browser talks to one domain.
+The browser keeps only display info and `expiresAt`.
+
+**Why.** With the token in `localStorage`, any injected script (an XSS bug, a compromised npm
+package) could read it and use the session from anywhere for 12 hours. An httpOnly cookie can't be
+read by scripts at all. Before ~400 students sign in, that's worth it.
+
+**Why the proxy.** A cookie set by `onrender.com` for a page on `vercel.app` is a third-party
+cookie: Safari blocks it and Chrome is restricting it. Behind the rewrite the cookie belongs to the
+portal's own domain.
+
+**Why the CSRF header.** Cookies are sent automatically, which is what CSRF abuses. SameSite=Lax
+already stops other sites' POSTs carrying the cookie; the custom header is a second lock: a page
+on another site can't add it without a CORS preflight, which our origin allowlist refuses. It
+needs no token storage, unlike synchronizer tokens.
+
+**Rejected.** *Keep `localStorage` and rely on CSP* (one XSS bug still leaks the token).
+*Cookie straight from onrender.com with SameSite=None* (third-party cookie, blocked by Safari, and
+needs a real CSRF token). *Short access token + refresh token* (more moving parts for a portal used a
+few weeks a year; tokenVersion already gives instant logout).
+
+**Trade-offs.** Bearer headers still work for scripts and tests. Requests now pass through Vercel
+first, so the client IP Render sees may change: `TRUST_PROXY_HOPS` makes that configurable and
+must be measured on staging. Deploying needs `REACT_APP_API_URL=/api` on Vercel and
+`NODE_ENV=production` on Render (Secure cookie), in the same release.
+
+---
+
 ## 2026-10-29: Refuse guessable passwords with a small built-in check, not a breach-list download
 
 **What.** On top of "12+ characters, no username", `utils/password.js` refuses passwords that are

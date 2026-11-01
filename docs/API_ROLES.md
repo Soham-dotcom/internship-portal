@@ -5,9 +5,17 @@ the shapes below are what will ship. The build plan is in [ROLE_ACCESS_PLAN.md](
 
 ## Conventions
 
-- **Base URL:** `REACT_APP_API_URL` (today `https://internship-portal-bmfy.onrender.com/api`).
-- **Auth:** `Authorization: Bearer <token>` from `POST /auth/login`. (Before go-live this moves to an
-  httpOnly cookie; the change will be announced in this file.)
+- **Base URL:** `/api` on the frontend's own domain. Vercel forwards `/api/*` to Render
+  (`frontend/vercel.json`), so the session cookie is first-party. Locally:
+  `http://localhost:5000/api`.
+- **Auth (changed 2026-11-02): an httpOnly cookie, not a token.** `POST /auth/login` sets the
+  `spit_session` cookie (HttpOnly, SameSite=Lax, Path=/api, Secure in production, 12 h). The browser
+  sends it by itself; page code never sees the token, and **the login response no longer contains
+  it**. In axios: `withCredentials: true`.
+- **CSRF header on every write:** send `X-CSRF-Protection: 1` on every request (simplest: a
+  default header). A cookie-authenticated POST/PUT/PATCH/DELETE without it gets
+  `403 CSRF_CHECK_FAILED`.
+- `Authorization: Bearer <token>` still works for scripts and tests; browsers should not use it.
 - **Every JSON response** has `success: true|false`. Errors carry a human-readable `message` (safe to
   show the user) and, for cases the UI must branch on, a machine-readable `code`.
 - **Cold starts:** the free-tier server can take 30–60 s to answer the first request after idling.
@@ -61,9 +69,11 @@ Academic years offered at sign-in. → `{ data: { years: ["2025","2026"] } }`
 → 200
 ```json
 { "success": true, "data": {
-  "token": "…", "username": "2022300001", "role": "student",
+  "expiresAt": "2026-11-02T18:30:00.000Z", "username": "2022300001", "role": "student",
   "year": "2026", "allowedYears": ["2026"], "mustChangePassword": true } }
 ```
+- The session itself arrives as the `spit_session` cookie. Keep `expiresAt` to warn the user
+  before the session ends (it is not a secret).
 - 401 wrong username or password (same message either way) · 403 disabled account or year not
   allowed · 429 too many attempts.
 - If `mustChangePassword` is `true`, send the user straight to change-password. Until they do,
@@ -77,8 +87,9 @@ Academic years offered at sign-in. → `{ data: { years: ["2025","2026"] } }`
 ```json
 { "currentPassword": "…", "newPassword": "…" }
 ```
-→ 200. **This signs the user out everywhere** (the current token stops working too), so send them to
-sign in again with the new password. Rules: 12–128 characters, must not contain the username.
+→ 200. **This signs the user out everywhere** (the current session ends and its cookie is cleared),
+so send them to sign in again with the new password. Rules: 12–128 characters, must not contain the
+username, and not easy to guess (e.g. `Password@2026`, all digits, the person's own name).
 400 with a message if the current password is wrong or the new one breaks a rule. Clears
 `mustChangePassword`. Limited to 10 failed attempts per account per 15 minutes.
 

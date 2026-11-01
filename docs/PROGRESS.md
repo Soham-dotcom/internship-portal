@@ -2,6 +2,42 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-10-29 → 11-02: Role access, Phase 5 (before real users), part 1
+
+**Built** (branch `feature/role-access`, not pushed)
+- **T17f Guessable passwords refused** (NIST 800-63B): all digits, repeats, keyboard/alphabet
+  runs, and passwords made only of common or local words plus digits ("Password@2026",
+  "Spit@2026intern"), including the person's own name.
+- **T17f Dependencies:** runtime `npm audit` 0 in both backend `package.json` files (Express
+  4.22.3, Mongoose 7.8, **Nodemailer 6 → 10**); browser bundle axios 1.21, react-router 7.18 (an
+  open-redirect fix); Node pinned to 22 LTS. CRA build-tool findings deferred (not shipped).
+  Dead `/api/upload/*-with-details` routes deleted.
+- **T17 httpOnly cookie sessions** (backend + frontend): cookie only, no token in the response or
+  the browser, CSRF header on writes, logout and password change clear the cookie, Vercel `/api`
+  rewrite, `TRUST_PROXY_HOPS`.
+
+**Tested**
+- Backend **427 tests** (44 suites, 3 clean runs), frontend **20 tests**, strict build clean.
+- Nodemailer 10 against a fake SMTP server on 127.0.0.1 (attachment delivered, Gmail preset intact);
+  the real-server e2e A still 26/26.
+- **In the browser on the real server:** sign-in → dashboard data via the cookie only → no JWT in
+  `localStorage`, cookie invisible to `document.cookie` → write without the header 403
+  `CSRF_CHECK_FAILED`, with it 201 → Logout → API 401 → student first sign-in → forced change
+  through the app → new password → student home, which survives a reload.
+
+**Bugs found and fixed**
+- **A flaky dashboard test** (failed once in 4 full runs): the attention lists had no sort, so
+  their order depended on MongoDB. Sorted by UID and group name.
+- **Dates a day behind in India:** "posted / published / submitted" dates were the UTC day, so
+  anything before 5:30 am IST showed yesterday. `localDay()` formats in the user's time zone.
+- **Two of my e2e scripts didn't blank the mail settings** (B and C). Never run since the incident,
+  but fixed so they can't pick up the real Gmail credentials.
+- Jest run from `backend/` picked up the new test helper as a test file; moved to `testHelpers/`.
+
+**Still to do in Phase 5:** staging (needs Soham's accounts) to measure the client IP behind
+Vercel and run the load check; privacy notice + help (T17d); monitoring (T17e); deleting the
+duplicate root `package.json` once Render's build folder is confirmed.
+
 ## 2026-10-29: Role access, Phase 4 (office tools + test screens) = Checkpoint D
 
 **Built** (branch `feature/role-access`, not pushed)

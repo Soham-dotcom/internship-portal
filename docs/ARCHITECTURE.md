@@ -28,7 +28,7 @@ their own groups only. Phase 1, accounts and sign-in, is built; their pages come
 | Frontend | React 19 (Create React App), React Router 7, Tailwind 3, Recharts, axios, SheetJS `xlsx` |
 | Backend | Node + Express 4, Mongoose 7, multer (in-memory uploads), nodemailer, SheetJS `xlsx` |
 | Database | MongoDB Atlas |
-| Auth | bcrypt password hash + JWT (12 h) in `localStorage`; account re-checked on every request; five roles, self-service roles confined to `/api/me` by one gate |
+| Auth | bcrypt password hash + JWT (12 h) in an **httpOnly cookie** (`spit_session`, CSRF header on writes; branch `feature/role-access`); account re-checked on every request; five roles, self-service roles confined to `/api/me` by one gate |
 | Hosting | Frontend on Vercel, backend on Render (free tier, so it cold-starts) |
 | Tests | Jest + supertest + mongodb-memory-server: 271 backend unit + integration tests; 13 frontend unit tests; all run in CI on every push |
 | Backups | Nightly encrypted dump via GitHub Actions (`backend/scripts/backup.js`), 30-day retention |
@@ -40,8 +40,8 @@ their own groups only. Phase 1, accounts and sign-in, is built; their pages come
 flowchart LR
   subgraph Browser["Browser (Vercel SPA)"]
     Pages["12 pages<br/>(Dashboard, Groups, Mentors,<br/>Evaluation, Analytics, Import)"]
-    Session["auth/session.js<br/>token + year + role in localStorage"]
-    Axios["api/axios.js<br/>adds Bearer token, 401 → /login"]
+    Session["auth/session.js<br/>year + role + expiry in localStorage<br/>(token only in httpOnly cookie)"]
+    Axios["api/axios.js<br/>withCredentials + CSRF header, 401 → /login"]
     Pages --> Axios
     Session --> Axios
   end
