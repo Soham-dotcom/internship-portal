@@ -110,7 +110,7 @@ Each task: tests first for logic, backend `npm test` green, and at checkpoints t
 - [ ] **T17b: Practice copy (staging).** A second free Render service + Atlas project (Soham creates the accounts); the branch is deployed there first. *(S)*
 - [ ] **T17c: Load check.** Simulate a lab of first sign-ins on staging; decide between staggered sessions, a lighter bcrypt cost for chosen passwords, or a paid server for onboarding week. *(S)*
 - [ ] **T17d: Privacy notice + help.** What we store, who sees it, for how long (follow the college's policy); "Contact the office" and a short FAQ. *(S)*
-- [ ] **T17e: Monitoring (roadmap 9.7).** An uptime check on `/api/health` and error alerts by email (free tools). *(S)*
+- [ ] **T17e: Monitoring (roadmap 9.7).** *(error alerts by email done 2026-11-02; left: the UptimeRobot check, Soham's account)* An uptime check on `/api/health` and error alerts by email (free tools). *(S)*
 - [ ] **T17f: Clean-up (roadmap 9.8).** *(done: common passwords, dead routes, audit; left: duplicate `package.json`, waiting on Render's build folder)* Block very common passwords (before students choose theirs); remove the duplicate `package.json` once Render's build setting is confirmed; delete dead routes; triage `npm audit`. *(S–M)*
 - [ ] **T18: Docs:** ARCHITECTURE, DECISIONS (R1–R11), PROGRESS, RUNBOOK (onboarding a year: provision → distribute → reset help), INTERVIEW_PREP, README. *(done incrementally, finalised here)*
 - [ ] **T19: Production rollout (each step needs Soham's OK):** push and deploy → backup first → **clear the wrong start/end dates** (Soham chose this; confirmed again before running) → provision one test student and one test evaluator → verify → provision the year, branch by branch.

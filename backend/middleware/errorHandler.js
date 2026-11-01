@@ -6,6 +6,7 @@
  */
 
 const { redact } = require('../utils/redact');
+const { alertServerError } = require('../utils/errorAlerts');
 
 const isProduction = () => process.env.NODE_ENV === 'production';
 
@@ -38,6 +39,7 @@ const sanitizeServerErrors = (req, res, next) => {
   res.json = (body) => {
     if (res.statusCode >= 500 && body && typeof body === 'object' && body.message) {
       console.error('[5xx]', req.method, req.originalUrl, '-', redact(body.message));
+      alertServerError({ method: req.method, url: req.originalUrl, message: body.message });
       if (isProduction()) {
         return originalJson({
           ...body,
@@ -67,6 +69,7 @@ const errorHandler = (err, req, res, next) => {
   }
 
   console.error('[error]', req.method, req.originalUrl, '-', redact(err.stack || err.message));
+  alertServerError({ method: req.method, url: req.originalUrl, message: err.message });
 
   return res.status(500).json({
     success: false,

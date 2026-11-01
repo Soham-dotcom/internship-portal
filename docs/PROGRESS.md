@@ -34,8 +34,12 @@ Newest first. What was built, how it was tested, what broke and how it was fixed
   but fixed so they can't pick up the real Gmail credentials.
 - Jest run from `backend/` picked up the new test helper as a test file; moved to `testHelpers/`.
 
+- **T17e Error alerts** (added the same day): 5xx → email to `ALERT_EMAIL`, at most once per 15
+  min per error and 20 a day, no personal data. 6 unit tests (throttle, daily cap, masking, never
+  throws); 433 backend tests. Every local test script also blanks `ALERT_EMAIL`.
+
 **Still to do in Phase 5:** staging (needs Soham's accounts) to measure the client IP behind
-Vercel and run the load check; privacy notice + help (T17d); monitoring (T17e); deleting the
+Vercel and run the load check; privacy notice + help (T17d); the uptime check (T17e, needs an UptimeRobot account); deleting the
 duplicate root `package.json` once Render's build folder is confirmed.
 
 ## 2026-10-29: Role access, Phase 4 (office tools + test screens) = Checkpoint D

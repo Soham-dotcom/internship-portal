@@ -164,6 +164,14 @@ the other team's pages will replace them._
 4. If sign-in loops back to the login page, the cookie isn't arriving: usually step 2 wasn't
    redeployed, so the browser still calls onrender.com directly.
 
+## 3e. Error alerts and uptime
+
+- Set `ALERT_EMAIL` on Render to get an email when the server hits an unexpected error. Read the
+  alert, then Render → Logs around that time for the full detail. Repeats are batched (one email
+  per 15 minutes per error, at most 20 a day).
+- The server can't email you if it's down. Add a free UptimeRobot monitor on
+  `https://<backend>/api/health` (every 5 minutes) that emails the same address.
+
 ## 4. Finalising a year (locks)
 
 In the portal, as an admin: **Locks & Finalisation**.

@@ -5,6 +5,27 @@ Newest first.
 
 ---
 
+## 2026-11-02: Error alerts by email from the server itself, throttled
+
+**What.** When the API answers a 5xx, `utils/errorAlerts.js` emails `ALERT_EMAIL` through the
+portal's own mail account. The same error (method + route + first line of the message) is mailed
+at most once per 15 minutes, with a count of skipped repeats; at most `ALERT_DAILY_LIMIT` (20)
+alerts a day. Paths are masked (ids, UIDs, emails) and messages redacted. Off when `ALERT_EMAIL`
+is blank.
+
+**Why.** Today nobody would know the API is failing until the office calls. This costs nothing
+and needs no new account. Throttling matters: a broken endpoint hit by 400 students would
+otherwise send hundreds of emails and use up the Gmail quota that rosters and reminders need.
+
+**Rejected.** *Sentry or a log service* (another account, and student data could end up in a
+third-party dashboard; worth it at a bigger scale). *Alerting on 4xx* (those are users' mistakes,
+not outages).
+
+**Not covered.** If the whole server is down it can't send anything. That's what the external
+uptime check on `/api/health` is for (UptimeRobot, free; needs Soham's account).
+
+---
+
 ## 2026-11-02: Sessions in an httpOnly cookie, served through a Vercel rewrite, with a CSRF header
 
 **What.** Sign-in sets `spit_session` (HttpOnly, SameSite=Lax, Path=/api, Secure in production,
