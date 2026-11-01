@@ -1,23 +1,32 @@
 import {
-  getTokenExpiry, safeNextPath, loginUrl, setAuthSession, getAuthRole, homePathFor, isOfficeRole,
-  isEvaluatorRole, mustChangePassword, clearAuthSession,
+  getSessionExpiry, isAuthenticated, safeNextPath, loginUrl, setAuthSession, getAuthRole, homePathFor,
+  isOfficeRole, isEvaluatorRole, mustChangePassword, clearAuthSession,
 } from './session';
 
-// Builds an unsigned JWT-shaped string; only the payload matters client-side.
-const tokenWith = (payload) => {
-  const b64url = (obj) => btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${b64url({ alg: 'HS256' })}.${b64url(payload)}.signature`;
-};
+const IN_AN_HOUR = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
-describe('getTokenExpiry', () => {
-  it('reads exp (seconds) as a millisecond timestamp', () => {
-    expect(getTokenExpiry(tokenWith({ exp: 1700000000 }))).toBe(1700000000 * 1000);
+describe('session in the browser (the token itself stays in an httpOnly cookie)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('stores the expiry and never a token', () => {
+    setAuthSession({ expiresAt: IN_AN_HOUR, year: '2026', username: 'u', role: 'admin' });
+    expect(getSessionExpiry()).toBe(Date.parse(IN_AN_HOUR));
+    expect(isAuthenticated()).toBe(true);
+    expect(Object.values({ ...localStorage }).join(' ')).not.toMatch(/eyJ/); // no JWT anywhere
   });
 
-  it('returns null for missing, malformed or exp-less tokens', () => {
-    expect(getTokenExpiry(null)).toBeNull();
-    expect(getTokenExpiry('not-a-jwt')).toBeNull();
-    expect(getTokenExpiry(tokenWith({ sub: 'x' }))).toBeNull();
+  it('removes a token left in storage by an older version', () => {
+    localStorage.setItem('auth_token', 'eyJold.token.value');
+    setAuthSession({ expiresAt: IN_AN_HOUR, year: '2026', username: 'u', role: 'admin' });
+    expect(localStorage.getItem('auth_token')).toBeNull();
+  });
+
+  it('is signed out once the expiry has passed, or when nothing is stored', () => {
+    setAuthSession({ expiresAt: new Date(Date.now() - 1000).toISOString(), year: '2026', username: 'u', role: 'admin' });
+    expect(isAuthenticated()).toBe(false);
+    clearAuthSession();
+    expect(getSessionExpiry()).toBeNull();
+    expect(isAuthenticated()).toBe(false);
   });
 });
 
@@ -56,10 +65,10 @@ describe('roles in the browser', () => {
 
   it('keeps every real role, and falls back to staff for anything else', () => {
     for (const role of ['admin', 'staff', 'student', 'internal_examiner', 'external_evaluator']) {
-      setAuthSession({ token: 't', year: '2026', username: 'u', role });
+      setAuthSession({ expiresAt: IN_AN_HOUR, year: '2026', username: 'u', role });
       expect(getAuthRole()).toBe(role);
     }
-    setAuthSession({ token: 't', year: '2026', username: 'u', role: 'superuser' });
+    setAuthSession({ expiresAt: IN_AN_HOUR, year: '2026', username: 'u', role: 'superuser' });
     expect(getAuthRole()).toBe('staff');
     localStorage.setItem('auth_role', 'superuser'); // tampered storage
     expect(getAuthRole()).toBe('staff');
@@ -81,7 +90,7 @@ describe('roles in the browser', () => {
   });
 
   it('remembers a required password change until the session is cleared', () => {
-    setAuthSession({ token: 't', year: '2026', username: 'u', role: 'student', mustChangePassword: true });
+    setAuthSession({ expiresAt: IN_AN_HOUR, year: '2026', username: 'u', role: 'student', mustChangePassword: true });
     expect(mustChangePassword()).toBe(true);
     clearAuthSession();
     expect(mustChangePassword()).toBe(false);

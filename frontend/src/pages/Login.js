@@ -62,15 +62,16 @@ const Login = () => {
       const response = await login({ username, password, ...(year ? { year } : {}) });
       const data = response.data?.data || {};
       const {
-        token, username: usernameValue, year: yearValue, role, allowedYears, mustChangePassword,
+        expiresAt, username: usernameValue, year: yearValue, role, allowedYears, mustChangePassword,
       } = data;
 
-      if (!token || !usernameValue || !yearValue) {
+      // The token itself arrives as an httpOnly cookie, never in this response.
+      if (!expiresAt || !usernameValue || !yearValue) {
         throw new Error('Invalid login response');
       }
 
       setAuthSession({
-        token, year: yearValue, username: usernameValue, role, allowedYears, mustChangePassword,
+        expiresAt, year: yearValue, username: usernameValue, role, allowedYears, mustChangePassword,
       });
       if (mustChangePassword) {
         navigate('/account?first=1', { replace: true });

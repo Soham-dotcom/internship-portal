@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
-  clearAuthSession, getAuthToken, getAuthUser, getAuthYear, getAuthRole, getTokenExpiry, loginUrl,
+  clearAuthSession, getAuthUser, getAuthYear, getAuthRole, getSessionExpiry, loginUrl,
   isOfficeRole, isEvaluatorRole,
 } from '../auth/session';
 import { toast } from '../ui/feedback';
@@ -115,7 +115,7 @@ const Layout = ({ children }) => {
   // Session expiry: warn 5 minutes ahead so nobody loses a half-filled form, then
   // send the user to sign in again, returning them to this page afterwards.
   useEffect(() => {
-    const expiry = getTokenExpiry(getAuthToken());
+    const expiry = getSessionExpiry();
     if (!expiry) return undefined;
     const until = expiry - Date.now();
     const timers = [];

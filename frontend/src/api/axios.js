@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { clearAuthSession, getAuthToken, loginUrl } from '../auth/session';
+import { clearAuthSession, loginUrl } from '../auth/session';
 import { dismissToast, promptDialog, toast } from '../ui/feedback';
 
 const normalizeApiBaseUrl = (value) => {
@@ -23,7 +23,12 @@ const axiosInstance = axios.create({
   baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
+    // The server refuses cookie-authenticated writes without this header (CSRF check):
+    // another site can't add it without a CORS preflight, which the API refuses.
+    'X-CSRF-Protection': '1',
   },
+  // Send the httpOnly session cookie. With the Vercel /api rewrite the API is same-origin.
+  withCredentials: true,
   timeout: API_TIMEOUT_MS,
 });
 
@@ -50,10 +55,6 @@ const settle = (config) => {
 };
 
 axiosInstance.interceptors.request.use((config) => {
-  const token = getAuthToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
   // Reset: a retried request is a copy of its original config.
   config.wasSlow = false;
   config.slowTimer = setTimeout(() => {

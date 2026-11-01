@@ -1,4 +1,7 @@
-const TOKEN_KEY = 'auth_token';
+// The session token lives in an httpOnly cookie that page scripts can't read. The browser
+// keeps only what the UI needs: who is signed in, for which year, and until when.
+const LEGACY_TOKEN_KEY = 'auth_token'; // stored by older versions; removed on sight
+const EXPIRES_KEY = 'auth_expires_at';
 const YEAR_KEY = 'auth_year';
 const USER_KEY = 'auth_user';
 const ROLE_KEY = 'auth_role';
@@ -9,7 +12,6 @@ export const OFFICE_ROLES = ['admin', 'staff'];
 export const EVALUATOR_ROLES = ['internal_examiner', 'external_evaluator'];
 const KNOWN_ROLES = [...OFFICE_ROLES, 'student', ...EVALUATOR_ROLES];
 
-export const getAuthToken = () => localStorage.getItem(TOKEN_KEY);
 export const getAuthYear = () => localStorage.getItem(YEAR_KEY);
 export const getAuthUser = () => localStorage.getItem(USER_KEY);
 
@@ -48,32 +50,28 @@ export const getAllowedYears = () => {
   }
 };
 
-export const isAuthenticated = () => Boolean(getAuthToken());
+/** When the session ends, as a ms timestamp (null if unknown). Used to warn in time. */
+export const getSessionExpiry = () => {
+  const at = Date.parse(localStorage.getItem(EXPIRES_KEY) || '');
+  return Number.isFinite(at) ? at : null;
+};
+
+/** A UI hint only: the server checks the cookie on every request. */
+export const isAuthenticated = () => {
+  const expiry = getSessionExpiry();
+  return expiry !== null && expiry > Date.now();
+};
 
 export const setAuthSession = ({
-  token, year, username, role, allowedYears, mustChangePassword: mustChange = false,
+  expiresAt, year, username, role, allowedYears, mustChangePassword: mustChange = false,
 }) => {
-  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
+  localStorage.setItem(EXPIRES_KEY, String(expiresAt));
   localStorage.setItem(YEAR_KEY, String(year));
   localStorage.setItem(USER_KEY, String(username));
   localStorage.setItem(ROLE_KEY, KNOWN_ROLES.includes(role) ? role : 'staff');
   localStorage.setItem(ALLOWED_YEARS_KEY, JSON.stringify(Array.isArray(allowedYears) ? allowedYears : []));
   localStorage.setItem(MUST_CHANGE_KEY, mustChange ? 'true' : 'false');
-};
-
-/**
- * When the token expires, as a ms timestamp (null if unknown). Read client-side
- * only to warn the user in time; the server still verifies every token.
- */
-export const getTokenExpiry = (token) => {
-  try {
-    const payload = String(token).split('.')[1];
-    if (!payload) return null;
-    const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
-    return typeof json.exp === 'number' ? json.exp * 1000 : null;
-  } catch {
-    return null;
-  }
 };
 
 /**
@@ -97,6 +95,6 @@ export const loginUrl = (reason, next) => {
 };
 
 export const clearAuthSession = () => {
-  [TOKEN_KEY, YEAR_KEY, USER_KEY, ROLE_KEY, ALLOWED_YEARS_KEY, MUST_CHANGE_KEY]
+  [LEGACY_TOKEN_KEY, EXPIRES_KEY, YEAR_KEY, USER_KEY, ROLE_KEY, ALLOWED_YEARS_KEY, MUST_CHANGE_KEY]
     .forEach((key) => localStorage.removeItem(key));
 };
