@@ -3,6 +3,7 @@ import { getChangeRequests, approveChangeRequest, rejectChangeRequest } from '..
 import useApiData from '../../hooks/useApiData';
 import LoadGate from '../../components/LoadGate';
 import { promptDialog, toast } from '../../ui/feedback';
+import { localDay } from '../../utils/dates';
 
 // Office test page for students' corrections (ROLE_ACCESS_PLAN T7/T16).
 
@@ -69,7 +70,7 @@ const ChangeRequests = () => {
                         <div key={field}>{LABELS[field]}: {show(field, v.from)} → <strong>{show(field, v.to)}</strong></div>
                       ))}
                     </td>
-                    <td className="text-sm">{String(request.submittedAt).slice(0, 10)}</td>
+                    <td className="text-sm">{localDay(request.submittedAt)}</td>
                     <td className="whitespace-nowrap">
                       <button type="button" className="btn-primary mr-2" onClick={() => approve(request)}>Approve</button>
                       <button type="button" className="btn-secondary" onClick={() => reject(request)}>Send back</button>

@@ -2,6 +2,7 @@ import React from 'react';
 import { getMyResults } from '../../api/axios';
 import useApiData from '../../hooks/useApiData';
 import LoadGate from '../../components/LoadGate';
+import { localDay } from '../../utils/dates';
 
 // Test page for the student API (ROLE_ACCESS_PLAN T14). The score comes from the
 // server; the browser never recalculates it.
@@ -25,7 +26,7 @@ const StudentResults = () => {
                 <h2 className="section-title">
                   Final score: {data.finalScore === null ? 'Pending' : `${data.finalScore} / 100`}
                 </h2>
-                <p className="text-xs text-gray-500 mt-0.5">Published {String(data.publishedAt).slice(0, 10)}</p>
+                <p className="text-xs text-gray-500 mt-0.5">Published {localDay(data.publishedAt)}</p>
               </div>
               <div className="section-card-body overflow-x-auto">
                 <table className="data-table">

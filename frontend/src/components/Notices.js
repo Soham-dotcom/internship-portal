@@ -1,4 +1,5 @@
 import React from 'react';
+import { localDay } from '../utils/dates';
 
 /** Office notices for the signed-in student or evaluator. Plain text, never HTML. */
 const Notices = ({ notices }) => (
@@ -9,7 +10,7 @@ const Notices = ({ notices }) => (
         <li key={notice._id}>
           <p className="text-sm font-semibold text-gray-800">{notice.title}</p>
           <p className="text-sm text-gray-700 whitespace-pre-line">{notice.body}</p>
-          <p className="text-xs text-gray-400">{String(notice.createdAt).slice(0, 10)}</p>
+          <p className="text-xs text-gray-400">{localDay(notice.createdAt)}</p>
         </li>
       ))}
     </ul>
