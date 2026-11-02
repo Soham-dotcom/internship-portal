@@ -12,7 +12,30 @@ const REASON_MESSAGES = {
   'password-changed': 'Your password was changed. Sign in with your new password.',
 };
 
+// The tabs only change the hints: the server decides the role from the account.
+const ROLE_TABS = [
+  {
+    key: 'office', label: 'Office', userLabel: 'Username', hint: 'e.g. office-admin',
+    help: 'Office staff: pick a year to work in, or leave it on the most recent.',
+  },
+  {
+    key: 'student', label: 'Student', userLabel: 'UID', hint: 'e.g. 2022300001',
+    help: 'First time here? Use the temporary password from the office; you will choose your own right after.',
+  },
+  {
+    key: 'examiner', label: 'Examiner', userLabel: 'Email address', hint: 'name@company.com',
+    help: 'Faculty examiners and industry evaluators sign in with the email the office has on file.',
+  },
+];
+
+const HIGHLIGHTS = [
+  'Students track weekly reports, documents and results',
+  'Examiners mark only their own groups',
+  'The office sees the whole cycle at a glance',
+];
+
 const Login = () => {
+  const [roleTab, setRoleTab] = useState('office');
   const [years, setYears] = useState([]);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -88,78 +111,129 @@ const Login = () => {
     }
   };
 
+  const tab = ROLE_TABS.find((item) => item.key === roleTab);
+
   return (
-    <div className="min-h-screen bg-surface-page flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-white rounded-xl shadow-lg border border-slate-200 p-6">
-        <h1 className="text-xl font-semibold text-slate-800">SPIT Internship Portal</h1>
-        <p className="text-sm text-slate-500 mt-1">Sign in to continue</p>
-
-        {notice && !error && (
-          <div className="mt-4 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800" role="status">
-            {notice}
+    <div className="min-h-screen flex flex-wrap bg-navy">
+      <section className="flex-[1_1_520px] flex flex-col justify-between gap-12 px-8 sm:px-16 py-12 text-white">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-xl bg-white text-navy flex items-center justify-center font-extrabold text-[15px]">SPIT</div>
+          <div className="flex flex-col">
+            <span className="text-xs tracking-[0.08em] uppercase text-navy-200">Bhartiya Vidya Bhavan&apos;s</span>
+            <span className="text-[17px] font-bold">Sardar Patel Institute of Technology</span>
           </div>
-        )}
+        </div>
 
-        {error && (
-          <div className="mt-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700" role="alert">
-            {error}
-          </div>
-        )}
+        <div className="flex flex-col gap-5 max-w-xl">
+          <span className="text-[13px] font-bold tracking-[0.12em] uppercase text-[#8FB2FF]">Training &amp; Placement Office</span>
+          <h1 className="m-0 text-4xl sm:text-[44px] leading-tight font-extrabold text-white">
+            One place for every internship, from offer letter to final score.
+          </h1>
+          <ul className="m-0 p-0 list-none flex flex-col gap-3">
+            {HIGHLIGHTS.map((line) => (
+              <li key={line} className="flex items-center gap-3 text-[15px] text-navy-200">
+                <svg className="w-5 h-5 text-[#8FB2FF] shrink-0" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+                {line}
+              </li>
+            ))}
+          </ul>
+        </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
-            <label htmlFor="login-username" className="block text-sm font-medium text-slate-700">Username</label>
-            <input
-              id="login-username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              autoComplete="username"
-              required
-            />
-          </div>
+        <p className="m-0 text-sm text-navy-300">Internship Evaluation Portal</p>
+      </section>
 
-          <div>
-            <label htmlFor="login-password" className="block text-sm font-medium text-slate-700">Password</label>
-            <input
-              id="login-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              autoComplete="current-password"
-              required
-            />
+      <section className="flex-[1_1_460px] flex items-center justify-center px-6 py-12 bg-page">
+        <div className="w-full max-w-[440px] flex flex-col gap-6">
+          <div className="flex flex-col gap-1.5">
+            <h2 className="m-0 text-[28px] font-extrabold text-navy">Sign in</h2>
+            <p className="m-0 text-[15px] text-muted">Internship Evaluation Portal</p>
           </div>
 
-          <div>
-            <label htmlFor="login-year" className="block text-sm font-medium text-slate-700">Academic Year</label>
-            <select
-              id="login-year"
-              value={year}
-              onChange={(e) => setYear(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Most recent (automatic)</option>
-              {years.map((item) => (
-                <option key={item} value={item}>{item}</option>
-              ))}
-            </select>
+          {notice && !error && <div className="alert-warning" role="status">{notice}</div>}
+          {error && <div className="alert-error" role="alert">{error}</div>}
+
+          <div className="bg-white border border-line rounded-2xl overflow-hidden">
+            <div role="tablist" aria-label="Sign in as" className="grid grid-cols-3 border-b border-line">
+              {ROLE_TABS.map((item) => {
+                const selected = item.key === roleTab;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => {
+                      setRoleTab(item.key);
+                      // The year picker is office-only; don't send a year chosen there.
+                      if (item.key !== 'office') setYear('');
+                    }}
+                    className={`h-[52px] text-sm border-b-2 transition-colors
+                      ${selected ? 'bg-accent-50 text-accent-700 font-bold border-accent-600' : 'bg-white text-muted font-semibold border-transparent hover:text-ink'}`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-[18px]">
+              <div>
+                <label htmlFor="login-username" className="form-label">{tab.userLabel}</label>
+                <input
+                  id="login-username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={tab.hint}
+                  className="form-input"
+                  autoComplete="username"
+                  required
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between items-baseline">
+                  <label htmlFor="login-password" className="form-label">Password</label>
+                  <Link to="/forgot-password" className="text-[13px] font-semibold no-underline">Forgot password?</Link>
+                </div>
+                <input
+                  id="login-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 12 characters"
+                  className="form-input"
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+
+              {roleTab === 'office' && (
+                <div>
+                  <label htmlFor="login-year" className="form-label">Academic year</label>
+                  <select id="login-year" value={year} onChange={(e) => setYear(e.target.value)} className="form-select">
+                    <option value="">Most recent (automatic)</option>
+                    {years.map((item) => (
+                      <option key={item} value={item}>{item}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button type="submit" disabled={loading} className="btn-primary h-12 text-[15px] w-full">
+                {loading ? 'Signing in…' : 'Sign in'}
+              </button>
+              <p className="m-0 text-[13px] leading-relaxed text-muted">{tab.help}</p>
+            </form>
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-md bg-blue-600 text-white py-2 text-sm font-medium hover:bg-blue-700 disabled:opacity-60"
-          >
-            {loading ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
-        <p className="mt-4 text-sm text-center">
-          <Link to="/forgot-password" className="text-blue-700 underline">Forgot your password?</Link>
-        </p>
-      </div>
+          <p className="m-0 text-[13px] text-muted text-center">
+            Trouble signing in? Contact the Training &amp; Placement Office.
+          </p>
+        </div>
+      </section>
     </div>
   );
 };
