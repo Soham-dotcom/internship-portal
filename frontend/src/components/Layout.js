@@ -7,84 +7,64 @@ import {
 import { toast } from '../ui/feedback';
 import { getYearSettings, logout } from '../api/axios';
 
-const SIDEBAR_WIDTH = 'w-60';
+// "SPIT Navy" layout (approved UI concept, 2026-11-02): office staff get a navy sidebar;
+// students and evaluators, who only have a few pages, get a white top bar with tabs.
 
-// Students and evaluators get their own short menus (ROLE_ACCESS_PLAN T13).
-const STUDENT_NAVIGATION = [
-  {
-    group: 'My internship',
-    items: [
-      { name: 'Overview', href: '/me' },
-      { name: 'Weekly reports', href: '/me/weekly-reports' },
-      { name: 'Documents', href: '/me/documents' },
-      { name: 'Results', href: '/me/results' },
-    ],
-  },
-];
-const EVALUATOR_NAVIGATION = [
-  { group: 'Evaluation', items: [{ name: 'My groups', href: '/me/groups' }] },
-];
+const ROLE_LABELS = {
+  admin: 'Admin',
+  staff: 'Staff',
+  student: 'Student',
+  internal_examiner: 'Internal examiner',
+  external_evaluator: 'Industry evaluator',
+};
 
-const navigation = [
+const STUDENT_TABS = [
+  { name: 'Overview', href: '/me' },
+  { name: 'Weekly reports', href: '/me/weekly-reports' },
+  { name: 'Documents', href: '/me/documents' },
+  { name: 'Results', href: '/me/results' },
+];
+const EVALUATOR_TABS = [{ name: 'My groups', href: '/me/groups' }];
+
+// Every existing office page keeps a link; names follow the approved design.
+const OFFICE_NAVIGATION = [
   {
     group: 'Overview',
     items: [
       { name: 'Dashboard', href: '/' },
-      { name: 'Cycle dashboard', href: '/cycle' },
+      { name: 'Cycle status', href: '/cycle' },
+      { name: 'Analytics', href: '/analytics' },
     ],
   },
   {
-    group: 'Students & evaluators',
+    group: 'Cycle',
     items: [
-      { name: "Students' corrections", href: '/change-requests' },
-      { name: 'Documents to review', href: '/document-review' },
-      { name: 'Deadlines', href: '/deadlines' },
-      { name: 'Notices', href: '/notices' },
-      { name: 'Send reminders', href: '/reminders', adminOnly: true },
+      { name: 'Students', href: '/internships' },
+      { name: 'Import a sheet', href: '/upload' },
+      { name: 'Make groups', href: '/groups' },
+      { name: 'Groups & examiners', href: '/all-groups' },
+      { name: 'Examiner directory', href: '/all-mentors' },
+      { name: 'Weekly reports', href: '/weekly-reports' },
+      { name: 'Marks & evaluation', href: '/evaluation-overview' },
+      { name: 'Import marks', href: '/evaluation-upload' },
       { name: 'Result sheet', href: '/result-sheet' },
     ],
   },
   {
-    group: 'Student Management',
+    group: 'Students & examiners',
     items: [
-      { name: 'Student Internship Records', href: '/internships' },
-      { name: 'Student Record Management', href: '/mentor-edit' },
-      { name: 'Student Selection Utility', href: '/picker' },
+      { name: 'Corrections', href: '/change-requests' },
+      { name: 'Documents to review', href: '/document-review' },
+      { name: 'Deadlines', href: '/deadlines' },
+      { name: 'Notices', href: '/notices' },
+      { name: 'Mail & reminders', href: '/reminders', adminOnly: true },
     ],
   },
   {
-    group: 'Evaluation Management',
+    group: 'Tools',
     items: [
-      { name: 'Group Formation System', href: '/groups' },
-      { name: 'Evaluation Group Management', href: '/all-groups' },
-    ],
-  },
-  {
-    group: 'Evaluators',
-    items: [
-      { name: 'Internal Examiners', href: '/all-mentors?type=internal' },
-      { name: 'External Evaluators', href: '/all-mentors?type=external' },
-      { name: 'Evaluator Registry', href: '/all-mentors' },
-    ],
-  },
-  {
-    group: 'Analytics & Reports',
-    items: [
-      { name: 'Company Analytics', href: '/analytics' },
-    ],
-  },
-  {
-    group: 'Evaluation',
-    items: [
-      { name: 'Weekly Internship Reports', href: '/weekly-reports' },
-      { name: 'Marks & Evaluation Dashboard', href: '/evaluation-overview' },
-    ],
-  },
-  {
-    group: 'Data Management',
-    items: [
-      { name: 'Data Import Center', href: '/upload' },
-      { name: 'Evaluation Marks Import', href: '/evaluation-upload' },
+      { name: 'Edit a record', href: '/mentor-edit' },
+      { name: 'Student picker', href: '/picker' },
     ],
   },
   {
@@ -92,26 +72,60 @@ const navigation = [
     group: 'Administration',
     items: [
       { name: 'Users', href: '/users', adminOnly: true },
-      { name: 'Locks & Finalisation', href: '/locks', adminOnly: true },
-      { name: 'Audit Log', href: '/audit-log', adminOnly: true },
-      { name: 'Recycle Bin', href: '/recycle-bin', adminOnly: true },
+      { name: 'Locks', href: '/locks', adminOnly: true },
+      { name: 'Audit log', href: '/audit-log', adminOnly: true },
+      { name: 'Recycle bin', href: '/recycle-bin', adminOnly: true },
     ],
   },
 ];
 
+const signOut = async () => {
+  // Tell the server first so the session is dead everywhere, not just forgotten by
+  // this browser. Sign out locally even if that fails.
+  try {
+    await logout();
+  } catch {
+    // Network or already-ended session: nothing more to revoke.
+  }
+  clearAuthSession();
+  window.location.href = loginUrl('signed-out');
+};
+
+const initials = (name) => String(name || '?').replace(/[^a-z0-9 ]/gi, ' ').trim().split(/\s+/)
+  .slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '?';
+
+const Brand = ({ onNavy }) => (
+  <div className="flex items-center gap-3">
+    <div className={`w-10 h-10 rounded-[10px] flex items-center justify-center text-[13px] font-extrabold
+      ${onNavy ? 'bg-white text-navy' : 'bg-navy text-white'}`}
+    >
+      SPIT
+    </div>
+    <div className="flex flex-col leading-tight">
+      <span className={`font-bold text-[15px] ${onNavy ? 'text-white' : 'text-navy'}`}>Internship Portal</span>
+      <span className={`text-xs ${onNavy ? 'text-navy-200' : 'text-muted'}`}>Training &amp; Placement</span>
+    </div>
+  </div>
+);
+
+const MenuIcon = () => (
+  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+  </svg>
+);
+
 const Layout = ({ children }) => {
-  // Closed by default on small screens: a 240px fixed sidebar covering a phone
-  // viewport made the app unusable on mobile.
-  const [sidebarOpen, setSidebarOpen] = useState(() => (
-    typeof window === 'undefined' ? true : window.innerWidth >= 1024
-  ));
   const location = useLocation();
   const year = getAuthYear();
   const user = getAuthUser();
   const role = getAuthRole();
+  const office = isOfficeRole(role);
 
-  // Lock status drives the read-only banner. Re-checked on navigation so it updates
-  // right after an admin locks or unlocks the year.
+  // Closed by default on small screens, where the sidebar would cover the page.
+  const [sidebarOpen, setSidebarOpen] = useState(() => (
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  ));
+
   // Session expiry: warn 5 minutes ahead so nobody loses a half-filled form, then
   // send the user to sign in again, returning them to this page afterwards.
   useEffect(() => {
@@ -133,62 +147,116 @@ const Layout = ({ children }) => {
     return () => timers.forEach(clearTimeout);
   }, []);
 
+  // Lock status drives the read-only banner. Re-checked on navigation so it updates
+  // right after an admin locks or unlocks the year. Office only: students and
+  // evaluators may not read year settings, and their own pages say when something is locked.
   const [yearLock, setYearLock] = useState(null);
   useEffect(() => {
-    // Office only: students and evaluators may not read year settings (each call would
-    // be refused and logged), and their own pages say when something is locked.
-    if (!isOfficeRole(role)) return undefined;
+    if (!office) return undefined;
     let active = true;
     getYearSettings()
       .then((response) => { if (active) setYearLock(response.data.data); })
       .catch(() => { if (active) setYearLock(null); }); // banner is informational only
     return () => { active = false; };
-  }, [location.pathname, role]);
+  }, [location.pathname, office]);
 
-  // Exact match for "/" and "/me", so the overview link isn't lit on every /me page.
-  const isActive = (href) =>
-    (href === '/' || href === '/me') ? location.pathname === href : location.pathname.startsWith(href);
+  // Exact match for "/" and "/me", so the overview link isn't lit on every other page.
+  const isActive = (href) => {
+    const path = href.split('?')[0];
+    return (path === '/' || path === '/me') ? location.pathname === path : location.pathname.startsWith(path);
+  };
+
+  const lockBanner = yearLock?.locked && (
+    <div className="alert-warning mb-5" role="status">
+      <strong>Academic year {year} is locked</strong> (since {new Date(yearLock.lockedAt).toLocaleDateString()},
+      by {yearLock.lockedBy}). It is read-only
+      {role === 'admin' ? '; you can still make corrections, but you will be asked for a reason.' : '.'}
+    </div>
+  );
+
+  // ---- Students and evaluators: top bar with tabs ----
+  if (!office) {
+    const tabs = role === 'student' ? STUDENT_TABS : isEvaluatorRole(role) ? EVALUATOR_TABS : [];
+    return (
+      <div className="min-h-screen bg-page">
+        <header className="bg-white border-b border-line">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <Brand />
+            <nav aria-label="Main" className="flex flex-wrap gap-1 order-3 md:order-none w-full md:w-auto">
+              {tabs.map((tab) => {
+                const active = isActive(tab.href);
+                return (
+                  <Link
+                    key={tab.href}
+                    to={tab.href}
+                    aria-current={active ? 'page' : undefined}
+                    className={`px-3.5 py-2 rounded-lg text-sm no-underline transition-colors
+                      ${active ? 'bg-accent-50 text-accent-700 font-bold' : 'text-slate-700 font-semibold hover:bg-slate-100 hover:text-ink'}`}
+                  >
+                    {tab.name}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="flex items-center gap-3">
+              <span className="w-9 h-9 rounded-full bg-accent-100 text-blue-800 text-[13px] font-bold flex items-center justify-center" aria-hidden="true">
+                {initials(user)}
+              </span>
+              <div className="hidden sm:flex flex-col leading-tight">
+                <span className="text-sm font-semibold text-ink max-w-[12rem] truncate" title={user}>{user}</span>
+                <span className="text-xs text-muted">{ROLE_LABELS[role]}{year ? ` · ${year}` : ''}</span>
+              </div>
+              <Link to="/account" className="text-sm font-semibold no-underline px-2 py-1 rounded-lg hover:bg-slate-100">Account</Link>
+              <button type="button" onClick={signOut} className="text-sm font-semibold text-red-700 px-2 py-1 rounded-lg hover:bg-red-50">
+                Logout
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 py-7">
+          {children}
+        </main>
+      </div>
+    );
+  }
+
+  // ---- Office: navy sidebar ----
+  const sections = OFFICE_NAVIGATION
+    .map((section) => ({ ...section, items: section.items.filter((item) => !item.adminOnly || role === 'admin') }))
+    .filter((section) => section.items.length > 0);
 
   return (
-    <div className="min-h-screen bg-surface-page flex">
-      {/* ---- Sidebar ---- */}
+    <div className="min-h-screen bg-page flex">
       <aside
-        className={`fixed inset-y-0 left-0 z-50 ${SIDEBAR_WIDTH} bg-sidebar-bg flex flex-col
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-navy flex flex-col
           transform transition-transform duration-200 ease-in-out
           ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        {/* Brand */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700">
-          <div>
-            <span className="text-base font-bold text-white tracking-wide">SPIT</span>
-            <p className="text-xs text-slate-400 mt-0.5 leading-tight">
-              Training &amp; Placement Office
-            </p>
-          </div>
+        <div className="flex items-center justify-between px-5 py-5">
+          <Brand onNavy />
           <button
+            type="button"
             onClick={() => setSidebarOpen(false)}
-            className="lg:hidden text-slate-400 hover:text-white p-1 rounded"
-            aria-label="Close sidebar"
+            className="lg:hidden text-navy-200 hover:text-white p-1 rounded"
+            aria-label="Close menu"
           >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
-        {/* Nav groups */}
-        <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-5">
-          {(role === 'student' ? STUDENT_NAVIGATION : isEvaluatorRole(role) ? EVALUATOR_NAVIGATION : navigation)
-            .filter((section) => section.items.some((item) => !item.adminOnly || role === 'admin')).map((section) => (
+        <nav aria-label="Office" className="flex-1 overflow-y-auto px-3 pb-4 space-y-5">
+          {sections.map((section) => (
             <div key={section.group}>
-              <p className="px-3 mb-1 text-xs font-semibold text-slate-500 uppercase tracking-widest">
+              <p className="px-3 mb-1.5 text-[11px] font-bold text-navy-300 uppercase tracking-[0.1em]">
                 {section.group}
               </p>
               <ul className="space-y-0.5">
-                {section.items.filter((item) => !item.adminOnly || role === 'admin').map((item) => {
+                {section.items.map((item) => {
                   const active = isActive(item.href);
                   return (
-                    <li key={item.name}>
+                    <li key={item.href}>
                       <Link
                         to={item.href}
                         aria-current={active ? 'page' : undefined}
@@ -197,11 +265,10 @@ const Layout = ({ children }) => {
                           // get out of the way once a destination is chosen.
                           if (window.innerWidth < 1024) setSidebarOpen(false);
                         }}
-                        className={`flex items-center px-3 py-2 rounded text-sm font-medium transition-colors
+                        className={`block px-3 py-2 rounded-lg text-sm no-underline transition-colors
                           ${active
-                            ? 'bg-accent-600 text-white'
-                            : 'text-slate-300 hover:bg-sidebar-hover hover:text-white'
-                          }`}
+                            ? 'bg-navy-700 text-white font-semibold'
+                            : 'text-navy-200 hover:bg-navy-800 hover:text-white'}`}
                       >
                         {item.name}
                       </Link>
@@ -213,100 +280,53 @@ const Layout = ({ children }) => {
           ))}
         </nav>
 
-        {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-700">
-          <p className="text-xs text-slate-500">Internship Evaluation Portal</p>
-          <p className="text-xs text-slate-600">
-            {year ? `Academic Year ${year}` : 'Academic Year'}
-          </p>
+        <div className="m-3 px-3 py-3 rounded-[10px] bg-navy-800 flex flex-col gap-0.5">
+          <span className="text-sm font-semibold text-white truncate" title={user}>{user}</span>
+          <span className="text-xs text-navy-200">{ROLE_LABELS[role]}{year ? ` · Year ${year}` : ''}</span>
         </div>
       </aside>
 
-      {/* ---- Main area ---- */}
-      <div className={`flex-1 flex flex-col min-h-screen transition-all duration-200 ${sidebarOpen ? 'lg:ml-60' : 'ml-0'}`}>
-        {/* Top bar */}
-        <header className="sticky top-0 z-40 bg-white border-b border-gray-200 shadow-sm">
-          <div className="flex items-center justify-between h-12 px-6">
+      <div className={`flex-1 min-w-0 flex flex-col min-h-screen transition-all duration-200 ${sidebarOpen ? 'lg:ml-64' : 'ml-0'}`}>
+        <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-line">
+          <div className="flex items-center justify-between h-14 px-4 sm:px-8 gap-3">
             <button
+              type="button"
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="text-gray-500 hover:text-gray-800 p-1 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-              aria-label="Toggle sidebar"
+              className="text-muted hover:text-ink p-1.5 rounded-lg hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-accent-600"
+              aria-label="Toggle menu"
             >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
+              <MenuIcon />
             </button>
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="hidden md:inline text-sm text-gray-500 font-medium truncate">
-                Internship Evaluation Portal
+            <div className="flex items-center gap-2 text-sm">
+              {year && <span className="hidden sm:inline badge-gray">Year {year}</span>}
+              <span
+                className={role === 'admin' ? 'badge-blue' : 'badge-gray'}
+                title={{
+                  admin: 'Full access, including destructive and configuration actions',
+                  staff: 'Day-to-day access. Destructive and configuration actions are restricted.',
+                }[role]}
+              >
+                {ROLE_LABELS[role]}
               </span>
-              {/* Identity and permission level stay visible: people should always be
-                  able to see who they are signed in as and what they can do. */}
-              <div className="flex items-center gap-2 text-xs text-gray-500">
-                {user && (
-                  <span className="px-2 py-0.5 rounded bg-slate-100 max-w-[10rem] truncate" title={user}>
-                    {user}
-                  </span>
-                )}
-                <span
-                  className={role === 'admin' ? 'badge-blue' : 'badge-gray'}
-                  title={{
-                    admin: 'Full access, including destructive and configuration actions',
-                    staff: 'Day-to-day access. Destructive and configuration actions are restricted.',
-                  }[role] || 'Your own records only'}
-                >
-                  {{
-                    admin: 'Admin', staff: 'Staff', student: 'Student', internal_examiner: 'Internal examiner', external_evaluator: 'Industry evaluator',
-                  }[role]}
-                </span>
-                {year && <span className="hidden sm:inline px-2 py-0.5 rounded bg-slate-100">Year {year}</span>}
-                <Link to="/account" className="px-2 py-0.5 rounded hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500">My Account</Link>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    // Tell the server first so the token is dead everywhere, not just
-                    // forgotten by this browser. Sign out locally even if that fails.
-                    try {
-                      await logout();
-                    } catch {
-                      // Network or already-expired token: nothing more to revoke.
-                    }
-                    clearAuthSession();
-                    window.location.href = loginUrl('signed-out');
-                  }}
-                  className="px-2 py-0.5 rounded bg-red-50 text-red-600 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500"
-                >
-                  Logout
-                </button>
-              </div>
+              <Link to="/account" className="font-semibold no-underline px-2.5 py-1.5 rounded-lg hover:bg-slate-100">Account</Link>
+              <button type="button" onClick={signOut} className="font-semibold text-red-700 px-2.5 py-1.5 rounded-lg hover:bg-red-50">
+                Logout
+              </button>
             </div>
           </div>
         </header>
 
-        {/* Page content */}
-        <main className="flex-1 p-6 overflow-auto">
-          {yearLock?.locked && (
-            <div className="alert-warning mb-4" role="status">
-              <strong>Academic year {year} is locked</strong> (since {new Date(yearLock.lockedAt).toLocaleDateString()},
-              by {yearLock.lockedBy}). It is read-only
-              {role === 'admin' ? '; you can still make corrections, but you will be asked for a reason.' : '.'}
-            </div>
-          )}
+        <main className="flex-1 px-4 sm:px-8 py-7 overflow-auto">
+          {lockBanner}
           {children}
         </main>
       </div>
 
-      {/* Mobile overlay */}
       {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
+        <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" aria-hidden="true" onClick={() => setSidebarOpen(false)} />
       )}
     </div>
   );
 };
 
 export default Layout;
-
-

@@ -4,7 +4,7 @@
 
 @layer base {
   html {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     font-size: 15px;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
@@ -13,13 +13,14 @@
 
   body {
     margin: 0;
-    background-color: #F8F9FA;
-    color: #212529;
+    background-color: #F5F7FB;
+    color: #0F172A;
+    font-variant-numeric: tabular-nums;
   }
 
   h1, h2, h3, h4, h5, h6 {
-    font-weight: 600;
-    color: #1A1A1A;
+    font-weight: 700;
+    color: #0B1B3F;
     line-height: 1.3;
   }
 
@@ -32,8 +33,18 @@
     font-weight: 600;
     text-align: left;
   }
+
+  a {
+    color: #2563EB;
+  }
+
+  a:hover {
+    color: #1D4ED8;
+  }
 }
 
+/* "SPIT Navy" design (approved 2026-11-02): white cards with soft borders on a light
+   grey page, one blue for actions, orange only for things that need attention. */
 @layer components {
   /* --- Page Structure --- */
   .page-container {
@@ -41,24 +52,24 @@
   }
 
   .page-header {
-    @apply pb-4 border-b border-gray-200;
+    @apply pb-1;
   }
 
   .page-title {
-    @apply text-2xl font-semibold text-gray-900;
+    @apply text-page-title text-navy;
   }
 
   .page-subtitle {
-    @apply mt-1 text-sm text-gray-500;
+    @apply mt-1 text-sm text-muted;
   }
 
   /* --- Section Cards --- */
   .section-card {
-    @apply bg-white border border-gray-200 rounded-md;
+    @apply bg-white border border-line rounded-card;
   }
 
   .section-card-header {
-    @apply px-6 py-4 border-b border-gray-200;
+    @apply px-6 py-4 border-b border-line;
   }
 
   .section-card-body {
@@ -66,24 +77,24 @@
   }
 
   .section-title {
-    @apply text-base font-semibold text-gray-800;
+    @apply text-section-title text-navy;
   }
 
   /* --- Stat Cards --- */
   .stat-card {
-    @apply bg-white border border-gray-200 rounded-md p-5;
+    @apply bg-white border border-line rounded-card px-5 py-4;
   }
 
   .stat-label {
-    @apply text-xs font-medium text-gray-500 uppercase tracking-wide;
+    @apply text-sm font-semibold text-muted;
   }
 
   .stat-value {
-    @apply text-3xl font-bold text-gray-900 mt-1;
+    @apply text-3xl font-extrabold text-navy mt-1;
   }
 
   .stat-secondary {
-    @apply text-sm text-gray-500 mt-1;
+    @apply text-sm text-muted mt-1;
   }
 
   /* --- Tables --- */
@@ -92,98 +103,104 @@
   }
 
   .data-table thead tr {
-    @apply bg-gray-50 border-b border-gray-200;
+    @apply bg-slate-50;
   }
 
   .data-table th {
-    @apply px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wide text-left;
+    @apply px-4 py-3 text-xs font-semibold text-muted uppercase tracking-wider text-left;
   }
 
   .data-table td {
-    @apply px-4 py-3 text-sm text-gray-700 border-b border-gray-100;
+    @apply px-4 py-3 text-sm text-ink border-t border-slate-100;
   }
 
   .data-table tbody tr:hover {
-    @apply bg-blue-50;
-  }
-
-  .data-table tbody tr:nth-child(even) {
-    @apply bg-gray-50;
+    @apply bg-accent-50/60;
   }
 
   /* --- Form Elements --- */
   .form-label {
-    @apply block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1;
+    @apply block text-sm font-semibold text-slate-700 mb-1.5;
   }
 
   .form-input {
-    @apply w-full px-3 py-2 border border-gray-300 rounded text-sm text-gray-800
-           focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500
-           placeholder-gray-400 bg-white
-           disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed;
+    @apply w-full h-11 px-3.5 border border-slate-300 rounded-lg text-sm text-ink
+           focus:outline-none focus:ring-2 focus:ring-accent-600/40 focus:border-accent-600
+           placeholder-slate-400 bg-white
+           disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed;
+  }
+
+  textarea.form-input {
+    @apply h-auto py-2.5;
   }
 
   .form-select {
-    @apply w-full px-3 py-2 border border-gray-300 rounded text-sm text-gray-800
-           focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500
+    @apply w-full h-11 px-3 border border-slate-300 rounded-lg text-sm text-ink
+           focus:outline-none focus:ring-2 focus:ring-accent-600/40 focus:border-accent-600
            bg-white;
   }
 
   /* --- Buttons --- */
   .btn-primary {
-    @apply inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium
-           rounded hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500
-           focus:ring-offset-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 h-10 px-4 bg-accent-600 text-white text-sm font-bold
+           rounded-lg hover:bg-accent-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-accent-600
+           focus:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center px-4 py-2 border border-gray-300 text-gray-700
-           text-sm font-medium rounded hover:bg-gray-50 focus:outline-none focus:ring-2
-           focus:ring-blue-500 focus:ring-offset-1 transition-colors bg-white;
+    @apply inline-flex items-center justify-center gap-2 h-10 px-4 border border-slate-300 text-ink
+           text-sm font-semibold rounded-lg hover:bg-slate-50 focus:outline-none focus:ring-2
+           focus:ring-accent-600 focus:ring-offset-2 transition-colors bg-white
+           disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-danger {
-    @apply inline-flex items-center px-4 py-2 border border-red-300 text-red-700
-           text-sm font-medium rounded hover:bg-red-50 focus:outline-none focus:ring-2
-           focus:ring-red-500 focus:ring-offset-1 transition-colors bg-white;
+    @apply inline-flex items-center justify-center gap-2 h-10 px-4 border border-red-300 text-red-700
+           text-sm font-semibold rounded-lg hover:bg-red-50 focus:outline-none focus:ring-2
+           focus:ring-red-500 focus:ring-offset-2 transition-colors bg-white
+           disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   /* --- Alerts --- */
   .alert-success {
-    @apply p-3 rounded border border-green-200 bg-green-50 text-green-800 text-sm;
+    @apply px-4 py-3 rounded-xl border border-green-200 bg-green-50 text-green-800 text-sm;
   }
 
   .alert-error {
-    @apply p-3 rounded border border-red-200 bg-red-50 text-red-800 text-sm;
+    @apply px-4 py-3 rounded-xl border border-red-200 bg-red-50 text-red-800 text-sm;
   }
 
   .alert-info {
-    @apply p-3 rounded border border-blue-200 bg-blue-50 text-blue-800 text-sm;
+    @apply px-4 py-3 rounded-xl border border-accent-100 bg-accent-50 text-accent-700 text-sm;
   }
 
   .alert-warning {
-    @apply p-3 rounded border border-yellow-200 bg-yellow-50 text-yellow-800 text-sm;
+    @apply px-4 py-3 rounded-xl border border-attention-200 bg-attention-50 text-attention-800 text-sm;
   }
 
-  /* --- Badges --- */
+  /* --- Badges (pills) --- */
   .badge {
-    @apply inline-block px-2 py-0.5 text-xs font-medium rounded;
+    @apply inline-flex items-center px-2.5 py-0.5 text-xs font-bold rounded-full whitespace-nowrap;
   }
 
   .badge-blue {
-    @apply badge bg-blue-100 text-blue-700;
+    @apply badge bg-accent-100 text-blue-800;
   }
 
   .badge-green {
-    @apply badge bg-green-100 text-green-700;
+    @apply badge bg-green-100 text-green-800;
   }
 
   .badge-gray {
-    @apply badge bg-gray-100 text-gray-600;
+    @apply badge bg-slate-100 text-slate-600;
   }
 
   .badge-red {
     @apply badge bg-red-100 text-red-700;
+  }
+
+  .badge-orange {
+    @apply badge bg-attention-100 text-attention-800;
   }
 
   /* --- Loading --- */
