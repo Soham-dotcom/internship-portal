@@ -92,6 +92,8 @@ describe('GET /api/dashboard', () => {
       groupsMailed: 1,
       marksSubmitted: { external_marks: 0, external_viva_marks: 0, internal_viva_marks: 1 },
       resultsPublished: false,
+      // Per week, how many (active) students have submitted that week's report.
+      weeklySubmitted: [{ week: 1, submitted: 2 }, { week: 2, submitted: 1 }, { week: 3, submitted: 0 }],
     });
     expect(res.body.data.queues).toEqual({ changeRequests: 1, documentsToReview: 1 });
   });

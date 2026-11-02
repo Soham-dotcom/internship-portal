@@ -103,6 +103,11 @@ const computeCycleStatus = ({
       groupsMailed: groups.filter((g) => g.mailSent).length,
       marksSubmitted: Object.fromEntries(ALL_COMPONENTS.map((c) => [c, groups.filter((g) => submitted(g, c)).length])),
       resultsPublished: Boolean(settings.resultsPublishedAt),
+      // For the dashboard's trend chart: per week, how many students have submitted it.
+      weeklySubmitted: Array.from({ length: totalWeeks }, (_, i) => ({
+        week: i + 1,
+        submitted: students.filter((s) => String(s.weekly_report_data?.[`week${i + 1}`] ?? '').trim()).length,
+      })),
     },
     queues: {
       changeRequests: pendingChangeRequests,
