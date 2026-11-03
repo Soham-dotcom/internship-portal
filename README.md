@@ -134,6 +134,7 @@ compromised: [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
 | File | What it answers |
 |---|---|
+| [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md) | The whole project on one page: features, roles, security, status |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it fits together, the data model, known issues |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Why each major choice was made |
 | [docs/PLAN.md](docs/PLAN.md) | The security and smoothness roadmap and its status |
