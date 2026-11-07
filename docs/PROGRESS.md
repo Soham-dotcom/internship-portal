@@ -2,6 +2,45 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-11-03 → 11-07: The UI rebuild ("SPIT Navy" design)
+
+**Built** (branch `feature/role-access`, not pushed): every main page rebuilt from the approved
+design, one slice per commit, data logic unchanged.
+- Slices 1–6 (earlier): theme and shell, sign-in, office dashboard, student home and results,
+  evaluator "My groups", student weekly reports and documents.
+- Slice 7 Students: filter chips, search, branch/group filters, weekly-report bars, status, paging.
+  New `GET /api/dashboard?full=1` so "reports behind" uses the dashboard's own rules.
+- Slice 8 Import a sheet: tabs, 3 steps, preview tiles, last import with undo.
+- Slice 9 Make groups and slice 10 Groups & examiners: group cards, examiner rows, one bulk-action menu.
+- Slice 11 Analytics: KPIs, ranked bars (shared `RankedBars`), branch donut, tech split, lookup.
+- Slice 12 Marks & evaluation and Result sheet: weights card, draft/published banner, weights bar.
+- Slice 13 Corrections and Documents to review: shared `ReviewQueue` cards.
+- Slice 14 Mail & reminders, Users, Locks, Audit log.
+
+**Tested**
+- Backend **436 tests** (45 suites), frontend **20 tests**, strict production build clean after every slice.
+- **In the browser on a real server with test data:** import a sheet (preview 2 new / 1 different /
+  1 missing UID → import → undo), make and save groups, break one up, open every group dialog,
+  analytics lookup, edit a mark (final score updates), publish and hide results, approve a student's
+  correction, verify and send back documents, reminder preview per group, user chips and panels,
+  lock a marks part, audit log shows each action. No page scrolls sideways at about 500px wide.
+
+**Bugs found and fixed**
+- **A student could be put in two groups** (`8328c22`). The generator trusted the student's copied
+  "assigned" flag; when that drifted from the group's member list, the student was grouped again.
+  It now also excludes everyone already in a group. Test first.
+- **Hand-added students were missing from company analytics** (`48fa1fe`). Only the import set
+  `standardized_company_name`; "Add a student" left it blank and editing a company left the old
+  one. Both now set it; the audit log still lists only the fields the office changed. Test first.
+- **Groups & examiners:** garbled expand arrows (an encoding mix-up) and every reload replacing an
+  action's message with "Loaded N groups" plus a full-page spinner.
+- **Students page Group column** read the copied group name, so it could disagree with "No group";
+  it now reads the groups' member lists. The unused `getGroups` API call pointed at a route that
+  doesn't exist; it now uses `/groups/list`.
+
+**Still open:** renaming a group doesn't update the copied group name on its students, so the
+Marks page loses that group's examiner names (flagged as a separate task).
+
 ## 2026-10-29 → 11-02: Role access, Phase 5 (before real users), part 1
 
 **Built** (branch `feature/role-access`, not pushed)

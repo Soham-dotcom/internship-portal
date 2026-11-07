@@ -138,7 +138,7 @@ increments `tokenVersion`.
   `ReminderBatch` sent in the background (24-hour skip, daily limit).
 - *Frontend roles:* `auth/session.js` keeps the real role; `RoleRoute` guards each page group and
   `Layout` shows a menu per role. A 403 `PASSWORD_CHANGE_REQUIRED` sends the user to
-  `/account?first=1`. These pages are a test harness; the other team builds the real UI.
+  `/account?first=1`. Every page follows the approved "SPIT Navy" design (rebuilt November 2026; see DECISIONS).
 - *Results:* `utils/finalScore.js` computes the weighted final score with exactly the office page's
   rules (proven on 1,000 generated students). Students see it only after an admin publishes
   (`POST /api/year-settings/publish-results`); the office's result sheet (`routes/results.js`) uses

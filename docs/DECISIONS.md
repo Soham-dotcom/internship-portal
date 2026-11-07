@@ -5,6 +5,32 @@ Newest first.
 
 ---
 
+## 2026-11-07: Rebuild the frontend from an approved design, one page per commit
+
+**What.** Every page now follows the "SPIT Navy" design the office approved on 2026-11-02 (navy
+sidebar for the office, a top bar with tabs for students and evaluators, cards, charts). It was
+rebuilt in 14 slices; each slice kept the page's data logic and replaced only its layout.
+
+**Why.** The old pages were a test harness and looked it. Slices kept the app working the whole
+time and made each change small enough to check by hand in the browser.
+
+**Rejected.** *A component library* (MUI, shadcn): heavier, and it would have fought the approved
+design. Tailwind tokens plus a few shared components were enough. *One big rewrite*: impossible to
+review or test, and a regression anywhere would block everything.
+
+**Smaller choices inside it.**
+- *The Students page reuses the dashboard's calculation* (`GET /api/dashboard?full=1`) for "reports
+  behind" and "documents overdue", so the pages and the reminder emails always agree.
+- *Group membership is read from the groups' own member lists*, not the copied group name on each
+  student, which can drift (see ARCHITECTURE section 4).
+- *Bulk group actions sit in one menu*, so the dangerous one ("Break up all groups") is not a
+  button next to everyday ones.
+
+**Trade-offs.** Some old pages are long (Groups & examiners is still about 1,200 lines). I changed
+their layout but didn't split them up, to keep each slice's risk low.
+
+---
+
 ## 2026-11-02: Error alerts by email from the server itself, throttled
 
 **What.** When the API answers a 5xx, `utils/errorAlerts.js` emails `ALERT_EMAIL` through the

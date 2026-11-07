@@ -1,6 +1,6 @@
 # Project overview: SPIT Internship Portal
 
-_One-file summary of the whole project. Last updated 2026-11-04 (branch `feature/role-access`, 85 commits)._
+_One-file summary of the whole project. Last updated 2026-11-07 (branch `feature/role-access`, 85 commits)._
 _The detail lives in the other docs; this file points to them._
 
 ## 1. What it is
@@ -26,7 +26,7 @@ their own logins with self-service pages.
 | Backend | Node 22, Express 4, Mongoose 7, multer (in-memory uploads), nodemailer 10, SheetJS. Hosted on **Render** (free tier, cold starts) |
 | Database | MongoDB Atlas, **one database per academic year** (`spit-internships-<year>`) plus `spit-common` for users, sender emails and audit logs |
 | Auth | bcrypt + JWT (12 h) in an httpOnly cookie `spit_session`, CSRF header on writes, account re-read on every request |
-| Tests | Jest + supertest + mongodb-memory-server: **433 backend tests**; **20 frontend tests**; GitHub Actions CI on Node 22 |
+| Tests | Jest + supertest + mongodb-memory-server: **436 backend tests**; **20 frontend tests**; GitHub Actions CI on Node 22 |
 | Backups | Nightly encrypted dump (AES-256-GCM) by GitHub Actions, 30-day retention, with a separate restore script |
 
 ## 3. Roles
@@ -118,16 +118,16 @@ requireYearAccess → restrictSelfService → enforceYearLock → routers` (see 
 Navy #0B1B3F, accent blue #2563EB, orange for "needs attention", page #F5F7FB, Plus Jakarta Sans, 14px card radius.
 Design artboards: https://claude.ai/artifact/6nJhgrDEUyo1na8DDXaMy6
 
-| Done (commits) | Still to redesign |
-|---|---|
-| Theme + app shell (85a9331), sign-in (a97859d), office dashboard (55a21eb), student home + results (90a04c1), evaluator groups (70c41b9), student weekly reports + documents (b23bfd1) | Students list, Import a sheet, Groups & examiners, Analytics, Marks & result sheet, Requests & documents, Mail & reminders, Users / Locks / Audit log |
-
-The pages not yet redesigned already use the restyled shared classes, so they look consistent but keep their old layout.
+All the main pages are rebuilt from the design, in 14 slices (`85a9331` … `28cb42b`): the shell and sign-in, the
+dashboard, every student and evaluator page, Students, Import a sheet, Make groups, Groups & examiners, Analytics,
+Marks & evaluation, Result sheet, Corrections, Documents to review, Mail & reminders, Users, Locks and Audit log.
+Smaller tool pages (examiner directory, weekly report viewer, import marks, edit a record, student picker, recycle bin,
+deadlines, notices, cycle status) use the restyled shared classes, so they match, but keep their simpler layout.
 
 ## 9. Status and open items
 
 **Built and tested:** phases 1–4 of role access (accounts, students, evaluators, office tools), phase 5 part 1
-(cookie sessions, password check, dependency patches, error alerts), UI slices 1–6.
+(cookie sessions, password check, dependency patches, error alerts), the full UI rebuild (14 slices).
 
 **Nothing is pushed yet.** Deploying the cookie change needs `REACT_APP_API_URL=/api` on Vercel and
 `NODE_ENV=production` on Render in the same release.

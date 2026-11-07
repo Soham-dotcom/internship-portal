@@ -297,9 +297,10 @@ A test run sent a real email: the test server inherited the real mail credential
 I stopped it, told the owner, and made it impossible to repeat: every test environment blanks the
 mail settings and test data uses `example.com`. Good story for "tell me about a mistake".
 
-**Q: Why is the frontend for these pages so plain?**
-Another team owns the real UI. These pages are a test harness that proves every API works in a
-real browser; design effort here would be thrown away.
+**Q: Who built the frontend?**
+I did, in November 2026. The role pages started as a plain test harness while another team was
+meant to own the UI; once the office approved a design ("SPIT Navy", 14 mock-up screens), I rebuilt
+every page from it. See "The UI rebuild" below.
 
 ## Before real users (Phase 5)
 
@@ -323,6 +324,35 @@ plus a year, like "Spit@2026intern".
 By reachability. Everything that runs on the server or ships to the browser is fixed (0 runtime
 findings). The rest is in Create React App's build tooling, which never reaches users, and the only
 fix is migrating off CRA, so it's documented and deferred, not force-"fixed" into a broken build.
+
+## The UI rebuild (November 2026)
+
+**Q: How did you go about redesigning 25+ pages without breaking them?**
+Design first, then thin slices. I made a clickable mock-up of every screen, got it approved, and
+then rebuilt one page (or a pair) per commit. Each slice kept the page's data logic and changed
+only the layout, then went through the same checks: the 20 frontend tests, a strict production
+build, and clicking the real flows in a browser against a real server with test data (import and
+undo, making groups, saving marks, publishing results, approving a correction).
+
+**Q: How did you keep the pages consistent?**
+Design tokens in `tailwind.config.js` (navy, accent blue, an "attention" orange, one card radius,
+one font) and shared classes in `index.css` for cards, buttons, tables and badges. Pages that
+repeat a pattern share a component: both review queues use `ReviewQueue`, the dashboard and
+analytics share `RankedBars` and `BranchDonut`.
+
+**Q: Did redesigning find any real bugs?**
+Three, all fixed test-first on the server:
+- *A student could end up in two groups.* Group generation trusted a copied "assigned" flag on the
+  student instead of the groups' own member lists. Now it excludes anyone already in a group.
+- *Students added by hand were missing from company analytics.* Only the sheet import set the
+  normalised company name the charts group by. Adding or editing a student now sets it too.
+- *Garbled arrows and lost messages on Groups & examiners* (an encoding mix-up, and a reload that
+  overwrote each action's message).
+
+**Q: Why do the Students page's "Reports behind" chips call the dashboard API?**
+So "behind" and "overdue" mean exactly the same thing on every page and in the reminder emails.
+The dashboard caps its lists at 100 for speed; the Students page asks for `?full=1`. I added that
+instead of re-implementing the deadline rules in the browser, where they could drift.
 
 ## Failure cases and scaling
 
