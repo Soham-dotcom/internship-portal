@@ -95,6 +95,18 @@ describe('POST /api/groups/generate', () => {
     expect(names).toEqual(['Group 1', 'Group 2']);
   });
 
+  it('never puts a student who is already a group member into a second group', async () => {
+    // The student's own "assigned" flag has drifted (old data, a manual fix), but the
+    // group's member list is the truth: S0 must not be grouped again.
+    const s0 = await Internship.findOne({ uid: 'S0' });
+    await Group.create({ name: 'Group 9', students: [s0._id] });
+    const res = await request(buildApp()).post('/api/groups/generate').send({ groupSize: 9, assignToGroups: true });
+    expect(res.status).toBe(200);
+    expect(res.body.data.totalStudents).toBe(9);
+    const groupsWithS0 = await Group.countDocuments({ students: s0._id });
+    expect(groupsWithS0).toBe(1);
+  });
+
   it('explains when the requested groups need more students than exist', async () => {
     const res = await request(buildApp()).post('/api/groups/generate').send({ groupSize: 5, numGroups: 3, assignToGroups: true });
     expect(res.status).toBe(400);

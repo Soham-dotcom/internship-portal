@@ -152,7 +152,10 @@ router.post('/generate', (req, res, next) => {
 
   const run = async (session) => {
     const { Internship, Group } = getModels(req);
-    const internships = await Internship.find(query).session(session);
+    // The groups' member lists are the truth; the student's own flag can drift. Anyone
+    // already in a group is left out even if their flag says "unassigned".
+    const grouped = await Group.distinct('students').session(session);
+    const internships = await Internship.find({ ...query, _id: { $nin: grouped } }).session(session);
     if (internships.length === 0) {
       return { error: { status: 404, message: 'No unassigned students found matching the filters' } };
     }
