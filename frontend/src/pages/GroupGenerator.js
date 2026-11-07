@@ -73,9 +73,9 @@ const GroupGenerator = () => {
     const group = existingGroups.find(g => g._id === groupId);
     if (!group) return;
     if (!await confirmDialog({
-      title: `Unassign ${group.groupName}?`,
+      title: `Break up ${group.groupName}?`,
       message: `All ${group.studentCount} students go back to the unassigned pool and the empty group is removed. Their marks are not affected.`,
-      confirmLabel: 'Unassign',
+      confirmLabel: 'Break up',
       danger: true,
     })) return;
     try {
@@ -113,169 +113,143 @@ const GroupGenerator = () => {
     }
   };
 
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
   return (
     <div className="page-container">
-      {/* Page Header */}
-      <div className="page-header">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="page-title">Group Formation System</h1>
-          <p className="page-subtitle">Create evaluation groups using filters and group size rules</p>
+          <h1 className="page-title m-0">Make groups</h1>
+          <p className="page-subtitle">Put students who are not in a group yet into evaluation groups.</p>
         </div>
         {groups.length > 0 && (
-          <button onClick={handleExportGroups} className="btn-secondary">Export Groups to Excel</button>
+          <button type="button" onClick={handleExportGroups} className="btn-secondary">Export these groups</button>
         )}
-      </div>
+      </header>
 
-      {/* Alert Message */}
       {message.text && (
-        <div className={`alert-${message.type === 'success' ? 'success' : message.type === 'warning' ? 'warning' : 'error'}`}>
+        <div className={`alert-${message.type === 'success' ? 'success' : message.type === 'warning' ? 'warning' : 'error'}`} role="status">
           <div className="whitespace-pre-wrap">{message.text}</div>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Filters */}
-        <div className="section-card">
-          <div className="section-card-header">
-            <h2 className="section-title">Student Filters</h2>
-          </div>
-          <div className="section-card-body space-y-4">
-            <div>
-              <label className="form-label">Branch</label>
+      <section aria-labelledby="make-title" className="section-card px-6 py-5 flex flex-col gap-5">
+        <h2 id="make-title" className="section-title m-0">New groups</h2>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <fieldset className="flex flex-col gap-3">
+            <legend className="text-xs font-bold text-muted uppercase tracking-[0.08em] mb-1">Which students</legend>
+            <label>
+              <span className="form-label">Branch</span>
               <select name="branch" value={filters.branch} onChange={handleFilterChange} className="form-select">
-                <option value="">All Branches</option>
+                <option value="">All branches</option>
                 {branches.map((b) => <option key={b} value={b}>{b}</option>)}
               </select>
-            </div>
-            <div>
-              <label className="form-label">Company</label>
-              <input type="text" name="company" value={filters.company} onChange={handleFilterChange} placeholder="Filter by company name" className="form-input" />
-            </div>
-            <div>
-              <label className="form-label">Year</label>
-              <input type="text" name="year" value={filters.year} onChange={handleFilterChange} placeholder="e.g. 2024" className="form-input" />
-            </div>
-          </div>
-        </div>
+            </label>
+            <label>
+              <span className="form-label">Company</span>
+              <input type="text" name="company" value={filters.company} onChange={handleFilterChange} placeholder="Any company" className="form-input" />
+            </label>
+            <label>
+              <span className="form-label">UID starts with</span>
+              <input type="text" name="year" value={filters.year} onChange={handleFilterChange} placeholder="e.g. 2022" className="form-input" />
+            </label>
+          </fieldset>
 
-        {/* Group Settings */}
-        <div className="section-card">
-          <div className="section-card-header">
-            <h2 className="section-title">Group Settings</h2>
-          </div>
-          <div className="section-card-body space-y-4">
-            <div>
-              <label className="form-label">Group Size</label>
-              <input type="number" name="groupSize" value={groupSettings.groupSize} onChange={handleSettingChange} min="1" placeholder="e.g. 5" className="form-input" />
-              <p className="mt-1 text-xs text-gray-500">Number of students per group</p>
-            </div>
-            <div>
-              <label className="form-label">Number of Groups <span className="text-gray-400 font-normal">(optional)</span></label>
-              <input type="number" name="numGroups" value={groupSettings.numGroups} onChange={handleSettingChange} min="1" placeholder="Leave blank to use group size" className="form-input" />
-              <p className="mt-1 text-xs text-gray-500">Overrides group size if specified</p>
-            </div>
-            <div className="flex flex-col gap-3 pt-2">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" name="randomize" checked={groupSettings.randomize} onChange={handleSettingChange} className="w-4 h-4 accent-blue-600" />
-                <span className="text-sm text-gray-700">Randomize student assignment</span>
+          <fieldset className="flex flex-col gap-3">
+            <legend className="text-xs font-bold text-muted uppercase tracking-[0.08em] mb-1">How to group them</legend>
+            <div className="grid grid-cols-2 gap-3">
+              <label>
+                <span className="form-label">Students per group</span>
+                <input type="number" name="groupSize" value={groupSettings.groupSize} onChange={handleSettingChange} min="1" className="form-input" />
               </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" name="assignToGroups" checked={groupSettings.assignToGroups} onChange={handleSettingChange} className="w-4 h-4 accent-blue-600" />
-                <span className="text-sm text-gray-700">Save groups to database</span>
+              <label>
+                <span className="form-label">Or number of groups</span>
+                <input type="number" name="numGroups" value={groupSettings.numGroups} onChange={handleSettingChange} min="1" placeholder="Optional" className="form-input" />
               </label>
-              <p className="text-xs text-gray-500">If unchecked, result is preview only and not stored.</p>
             </div>
-            <div className="pt-2">
-              <button onClick={handleGenerateGroups} disabled={loading} className="btn-primary w-full">
-                {loading ? 'Generating...' : 'Generate Evaluation Groups'}
-              </button>
-            </div>
-          </div>
+            <p className="m-0 text-xs text-muted">A number of groups, if given, wins over the group size.</p>
+            <label className="flex items-center gap-2 cursor-pointer text-sm">
+              <input type="checkbox" name="randomize" checked={groupSettings.randomize} onChange={handleSettingChange} className="w-4 h-4 accent-accent-600" />
+              Shuffle students before grouping
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-sm">
+              <input type="checkbox" name="assignToGroups" checked={groupSettings.assignToGroups} onChange={handleSettingChange} className="w-4 h-4 accent-accent-600" />
+              Save the groups (leave unticked to just preview)
+            </label>
+          </fieldset>
         </div>
-      </div>
-
-      <div className="alert-info mt-2">
-        Only students not already assigned to a group will be included. Students in existing groups are excluded automatically.
-      </div>
-
-      {/* Existing Groups */}
-      {existingGroups.length > 0 && (
-        <div className="section-card mt-6">
-          <div className="section-card-header">
-            <h2 className="section-title">Existing Evaluation Groups ({existingGroups.length})</h2>
-          </div>
-          <div className="section-card-body p-0">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Group Name</th>
-                  <th>Student Count</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {existingGroups.map((group) => (
-                  <tr key={group._id}>
-                    <td className="font-medium">{group.groupName}</td>
-                    <td>{group.studentCount} student{group.studentCount !== 1 ? 's' : ''}</td>
-                    <td>
-                      <button onClick={() => handleUnassignGroup(group._id)} className="btn-danger" style={{fontSize:'12px',padding:'4px 10px'}}>
-                        Unassign All
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-line">
+          <span className="text-[13px] text-muted pt-3">Students already in a group are never included.</span>
+          <button type="button" onClick={handleGenerateGroups} disabled={loading} className="btn-primary mt-3">
+            {loading ? 'Working…' : groupSettings.assignToGroups ? 'Make and save groups' : 'Preview groups'}
+          </button>
         </div>
+      </section>
+
+      {groups.length > 0 && (
+        <section aria-labelledby="preview-title" className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h2 id="preview-title" className="section-title m-0">{groupSettings.assignToGroups ? 'Groups made' : 'Preview'}</h2>
+            <span className="text-[13px] text-muted">{plural(groups.length, 'group')} · {plural(totalStudents, 'student')}</span>
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+            {groups.map((group) => (
+              <GroupCard key={group.groupNumber} title={group.groupName || `Group ${group.groupNumber}`} students={group.students} />
+            ))}
+          </div>
+        </section>
       )}
 
-      {/* Generated Groups Preview */}
-      {groups.length > 0 && (
-        <div className="mt-6 space-y-4">
-          <div className="section-card">
-            <div className="section-card-header">
-              <h2 className="section-title">Generated Evaluation Groups</h2>
-              <p className="text-sm text-gray-500">{groups.length} groups — {totalStudents} total students</p>
-            </div>
+      {existingGroups.length > 0 && (
+        <section aria-labelledby="existing-title" className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h2 id="existing-title" className="section-title m-0">Saved groups</h2>
+            <span className="text-[13px] text-muted">{plural(existingGroups.length, 'group')}</span>
           </div>
-
-          {groups.map((group) => (
-            <div key={group.groupNumber} className="section-card">
-              <div className="section-card-header">
-                <h3 className="section-title">Group {group.groupNumber} <span className="text-gray-400 font-normal">({group.students.length} students)</span></h3>
-              </div>
-              <div className="p-0">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      <th>UID</th>
-                      <th>Branch</th>
-                      <th>Company</th>
-                      <th>Placement Type</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {group.students.map((student, idx) => (
-                      <tr key={idx}>
-                        <td>{student.name}</td>
-                        <td>{student.uid}</td>
-                        <td><span className="badge badge-blue">{student.branch}</span></td>
-                        <td>{student.company}</td>
-                        <td>{student.internshipType}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ))}
-        </div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+            {existingGroups.map((group) => (
+              <GroupCard
+                key={group._id}
+                title={group.groupName}
+                students={group.students}
+                action={(
+                  <button type="button" onClick={() => handleUnassignGroup(group._id)}
+                    className="text-[13px] font-semibold text-red-700 hover:underline"
+                  >
+                    Break up
+                  </button>
+                )}
+              />
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );
 };
+
+// One group as a card: name, size, and its students with branch and company.
+const GroupCard = ({ title, students, action }) => (
+  <article className="bg-white border border-line rounded-card flex flex-col">
+    <div className="px-4 py-3 border-b border-line flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
+        <h3 className="m-0 text-[15px] font-bold text-ink">{title}</h3>
+        <span className="badge-blue">{students.length}</span>
+      </div>
+      {action}
+    </div>
+    <ul className="m-0 p-0 list-none">
+      {students.map((s) => (
+        <li key={s.uid} className="px-4 py-2 border-t border-slate-100 first:border-t-0 flex items-center justify-between gap-3">
+          <div className="flex flex-col min-w-0">
+            <span className="text-sm font-semibold truncate">{s.name}</span>
+            <span className="text-xs text-muted truncate">{s.uid}{s.company ? ` · ${s.company}` : ''}</span>
+          </div>
+          {s.branch && <span className="text-[11px] font-bold text-slate-600 bg-slate-100 rounded px-1.5 py-0.5 shrink-0">{s.branch}</span>}
+        </li>
+      ))}
+    </ul>
+  </article>
+);
 
 export default GroupGenerator;
