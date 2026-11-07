@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { normalizeCompanyName, similarityScore } from '../utils/companyNormalization';
 import { confirmDialog } from '../ui/feedback';
+import { localDay } from '../utils/dates';
 import {
   previewImport,
   applyImport,
@@ -357,287 +358,150 @@ const ExcelUpload = () => {
     } catch (error) { setInternalMentorMessage({ type: 'error', text: 'Error downloading template: ' + error.message }); }
   };
 
-  const UploadSection = ({ title, subtitle, templateLabel, fileInputLabel, onDownloadTemplate, fileState, onFileChange, onParse, isParsing, parseLabel, parsedRows, previewColumns, onImport, isImporting, importLabel, alertMsg, existingList, existingLoading, existingLabel }) => (
-    <div className="section-card">
-      <div className="section-card-header">
-        <h2 className="section-title">{title}</h2>
-        <p className="text-sm text-gray-500">{subtitle}</p>
-      </div>
-      <div className="section-card-body space-y-6">
-        {alertMsg.text && (
-          <div className={`alert-${alertMsg.type === 'success' ? 'success' : alertMsg.type === 'warning' ? 'warning' : 'error'}`}>
-            <div className="whitespace-pre-wrap">{alertMsg.text}</div>
-          </div>
-        )}
-
-        {/* Step 1 */}
-        <div>
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Step 1 — Download Template</p>
-          <p className="text-sm text-gray-600 mb-3">Download the Excel template to see the required column format.</p>
-          <button onClick={onDownloadTemplate} className="btn-secondary">{templateLabel}</button>
-        </div>
-
-        <hr className="border-gray-100" />
-
-        {/* Step 2 */}
-        <div>
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Step 2 — Upload File</p>
-          <label className="form-label">{fileInputLabel}</label>
-          <div className="flex gap-3 items-start flex-wrap">
-            <input
-              type="file"
-              accept=".xlsx,.xls"
-              onChange={onFileChange}
-              className="block text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-4 file:rounded file:border file:border-gray-300 file:text-sm file:bg-white file:text-gray-700 hover:file:bg-gray-50 cursor-pointer"
-            />
-            <button onClick={onParse} disabled={!fileState || isParsing} className="btn-primary">
-              {isParsing ? 'Parsing...' : (parseLabel || 'Parse File')}
-            </button>
-          </div>
-          {fileState && <p className="mt-1.5 text-xs text-gray-500">{fileState.name} ({(fileState.size / 1024).toFixed(1)} KB)</p>}
-        </div>
-
-        {/* Step 3 */}
-        {parsedRows.length > 0 && (
-          <>
-            <hr className="border-gray-100" />
-            <div>
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Step 3 — Preview & Import</p>
-              <p className="text-sm text-gray-600 mb-3">
-                {parsedRows.length} records ready to import.
-                {parsedRows.length > 10 ? ` Showing first 10 of ${parsedRows.length}.` : ''}
-              </p>
-              <div className="overflow-x-auto max-h-64 overflow-y-auto rounded border border-gray-200 mb-4">
-                <table className="data-table">
-                  <thead>
-                    <tr>{previewColumns.map(col => <th key={col.key}>{col.label}</th>)}</tr>
-                  </thead>
-                  <tbody>
-                    {parsedRows.slice(0, 10).map((row, i) => (
-                      <tr key={i}>{previewColumns.map(col => <td key={col.key}>{row[col.key]}</td>)}</tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <button onClick={onImport} disabled={isImporting} className="btn-primary">
-                {isImporting ? 'Importing...' : (importLabel || 'Import to Database')}
-              </button>
-            </div>
-          </>
-        )}
-
-        <hr className="border-gray-100" />
-
-        {/* Existing Records List */}
-        <div>
-          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">{existingLabel} ({existingList.length})</p>
-          {existingLoading ? (
-            <div className="flex items-center gap-2 text-sm text-gray-500"><div className="loading-spinner"></div> Loading records...</div>
-          ) : existingList.length > 0 ? (
-            <div className="overflow-x-auto max-h-64 overflow-y-auto rounded border border-gray-200">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    {previewColumns.map(col => <th key={col.key}>{col.label}</th>)}
-                    <th>Added On</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {existingList.map((item, i) => (
-                    <tr key={item._id}>
-                      <td>{i + 1}</td>
-                      {previewColumns.map(col => <td key={col.key}>{item[col.key]}</td>)}
-                      <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="text-sm text-gray-400">No records found. Upload a file to import records.</p>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  const [tab, setTab] = useState('students');
+  const step = !parsedData.length ? 1 : preview ? 3 : 2;
 
   return (
     <div className="page-container">
-      {/* Page Header */}
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Data Import Center</h1>
-          <p className="page-subtitle">Import student internship records and evaluator data from Excel files</p>
-        </div>
+      <header>
+        <h1 className="page-title m-0">Import a sheet</h1>
+        <p className="page-subtitle">Bring in the placement sheet and the evaluator lists. Nothing is saved until you check the preview.</p>
+      </header>
+
+      <div className="flex flex-wrap gap-1 border-b border-line" role="tablist" aria-label="What to import">
+        {[['students', 'Students'], ['external', 'Industry evaluators'], ['internal', 'Faculty examiners']].map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+            className={`h-11 px-4 -mb-px text-sm font-semibold border-b-2 ${tab === key ? 'border-accent-600 text-accent-700' : 'border-transparent text-muted hover:text-ink'}`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* Section 1 — Student Data */}
-      <div className="section-card mb-6">
-        <div className="section-card-header">
-          <h2 className="section-title">Student Internship Records</h2>
-          <p className="text-sm text-gray-500">Import student data from Excel (.xlsx / .xls, max 5 MB)</p>
-        </div>
-        <div className="section-card-body space-y-6">
-          {message.text && (
-            <div className={`alert-${message.type === 'success' ? 'success' : message.type === 'warning' ? 'warning' : 'error'}`}>
-              <div className="whitespace-pre-wrap">{message.text}</div>
+      {tab === 'students' && (
+        <>
+          <Steps current={step} labels={['Choose the sheet', 'Check what changes', 'Import']} />
+
+          <Alert message={message} />
+
+          <section className="section-card px-6 py-5 flex flex-col gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="section-title m-0">The placement sheet</h2>
+                <p className="m-0 mt-1 text-[13px] text-muted">Excel (.xlsx or .xls), up to 5 MB. Every row needs a UID.</p>
+              </div>
+              <button type="button" onClick={handleDownloadTemplate} className="btn-secondary">Download the template</button>
             </div>
-          )}
+            <FilePicker id="student-file" file={file} onChange={handleFileChange} />
+            <div>
+              <button type="button" onClick={handleParseFile} disabled={!file || loading || previewing} className="btn-primary">
+                {loading ? 'Reading the sheet…' : previewing ? 'Checking…' : parsedData.length ? 'Check again' : 'Check the sheet'}
+              </button>
+            </div>
+          </section>
 
           {companySuggestions.length > 0 && (
             <div className="alert-warning">
-              <div className="font-semibold">Possible duplicate company names detected:</div>
+              <div className="font-semibold">These company names look like the same company:</div>
               <ul className="mt-2 space-y-1 text-sm">
-                {companySuggestions.map((item, idx) => (
-                  <li key={`${item}-${idx}`}>{item}</li>
-                ))}
+                {companySuggestions.map((item, idx) => <li key={`${item}-${idx}`}>{item}</li>)}
               </ul>
-              <div className="text-xs text-gray-600 mt-2">
-                Review these before importing to keep analytics accurate.
-              </div>
+              <div className="text-xs mt-2">Fix them in the sheet first so company analytics stay accurate.</div>
             </div>
           )}
 
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Step 1 — Download Template</p>
-            <p className="text-sm text-gray-600 mb-3">Download the template to see required column headers and format.</p>
-            <button onClick={handleDownloadTemplate} className="btn-secondary">Download Student Data Template</button>
-          </div>
-
-          <hr className="border-gray-100" />
-
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Step 2 — Upload File</p>
-            <label className="form-label">Select Excel File</label>
-            <div className="flex gap-3 items-start flex-wrap">
-              <input
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={handleFileChange}
-                className="block text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-4 file:rounded file:border file:border-gray-300 file:text-sm file:bg-white file:text-gray-700 hover:file:bg-gray-50 cursor-pointer"
-              />
-              <button onClick={handleParseFile} disabled={!file || loading} className="btn-primary">
-                {loading ? 'Parsing...' : 'Parse File'}
-              </button>
-            </div>
-            {file && <p className="mt-1.5 text-xs text-gray-500">{file.name} ({(file.size / 1024).toFixed(1)} KB)</p>}
-          </div>
-
           {parsedData.length > 0 && (
-            <>
-              <hr className="border-gray-100" />
-              <div className="space-y-4">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Step 3 — Review what will change</p>
+            <section aria-labelledby="preview-title" className="section-card px-6 py-5 flex flex-col gap-4">
+              <h2 id="preview-title" className="section-title m-0">What this import will do</h2>
 
-                <fieldset>
-                  <legend className="form-label">Students who already exist</legend>
-                  <div className="flex flex-col gap-1 text-sm text-gray-700">
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="import-mode"
-                        checked={importMode === 'add-only'}
-                        onChange={() => handleModeChange('add-only')}
-                      />
-                      Add new students only. Existing students are not changed. (Recommended)
-                    </label>
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="import-mode"
-                        checked={importMode === 'update'}
-                        onChange={() => handleModeChange('update')}
-                      />
-                      Also update existing students with the details shown below
-                    </label>
+              <fieldset className="flex flex-col gap-1.5 text-sm">
+                <legend className="form-label">Students who are already in the portal</legend>
+                <label className="flex items-center gap-2">
+                  <input type="radio" name="import-mode" checked={importMode === 'add-only'} onChange={() => handleModeChange('add-only')} />
+                  Leave them as they are, add new students only (recommended)
+                </label>
+                <label className="flex items-center gap-2">
+                  <input type="radio" name="import-mode" checked={importMode === 'update'} onChange={() => handleModeChange('update')} />
+                  Update them with the details in the sheet
+                </label>
+              </fieldset>
+
+              {previewing && <p className="m-0 text-sm text-muted">Checking {parsedData.length} rows against the portal…</p>}
+
+              {preview && !previewing && (
+                <>
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2.5">
+                    <Tile tone="green" value={preview.summary.new} label="New students" />
+                    <Tile tone="blue" value={preview.summary.changed}
+                      label={importMode === 'add-only' && preview.summary.changed ? 'Different (left as is)' : 'Will be updated'} />
+                    <Tile tone="gray" value={preview.summary.unchanged} label="Unchanged" />
+                    <Tile tone={preview.summary.errors ? 'orange' : 'gray'} value={preview.summary.errors} label="Problems" />
+                    {preview.summary.inRecycleBin > 0 && <Tile tone="gray" value={preview.summary.inRecycleBin} label="In the recycle bin (skipped)" />}
                   </div>
-                </fieldset>
 
-                {previewing && (
-                  <div className="flex items-center gap-2 text-sm text-gray-500">
-                    <div className="loading-spinner" style={{ width: '18px', height: '18px' }} />
-                    Checking {parsedData.length} rows against the database...
-                  </div>
-                )}
-
-                {preview && !previewing && (
-                  <>
-                    <div className="flex flex-wrap gap-2 text-sm">
-                      <span className="badge-green">{preview.summary.new} new</span>
-                      <span className="badge-blue">
-                        {preview.summary.changed} with different details
-                        {importMode === 'add-only' && preview.summary.changed > 0 ? ' (not changed)' : ''}
-                      </span>
-                      <span className="badge-gray">{preview.summary.unchanged} unchanged</span>
-                      {preview.summary.inRecycleBin > 0 && (
-                        <span className="badge-gray">{preview.summary.inRecycleBin} in Recycle Bin (skipped)</span>
-                      )}
-                      {preview.summary.errors > 0 && <span className="badge-red">{preview.summary.errors} with errors</span>}
-                    </div>
-
-                    {preview.changedStudents.length > 0 && (
-                      <div>
-                        <p className="text-sm font-medium text-gray-700 mb-1">
-                          {importMode === 'update' ? 'These changes will be saved:' : 'Differences found (shown for information; nothing will change):'}
-                        </p>
-                        <div className="overflow-x-auto max-h-64 overflow-y-auto rounded border border-gray-200">
-                          <table className="data-table">
-                            <thead>
-                              <tr><th>UID</th><th>Name</th><th>Field</th><th>Now</th><th>In the sheet</th></tr>
-                            </thead>
-                            <tbody>
-                              {preview.changedStudents.flatMap((student) => student.diffs.map((diff, i) => (
-                                <tr key={`${student.uid}-${diff.field}`}>
-                                  <td>{i === 0 ? student.uid : ''}</td>
-                                  <td>{i === 0 ? student.name : ''}</td>
-                                  <td>{diff.field}</td>
-                                  <td className="text-gray-500">{formatValue(diff.from)}</td>
-                                  <td className="font-medium">{formatValue(diff.to)}</td>
-                                </tr>
-                              )))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-
-                    {preview.newStudents.length > 0 && (
-                      <p className="text-sm text-gray-600">
-                        New: {preview.newStudents.slice(0, 15).map((s) => s.uid).join(', ')}
-                        {preview.newStudents.length > 15 ? ` and ${preview.summary.new - 15} more` : ''}
+                  {preview.changedStudents.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <p className="m-0 text-sm font-semibold">
+                        {importMode === 'update' ? 'These changes will be saved' : 'Differences found (nothing will change)'}
                       </p>
-                    )}
-
-                    {preview.inRecycleBin.length > 0 && (
-                      <div className="alert-warning text-sm">
-                        In the Recycle Bin, so skipped: {preview.inRecycleBin.map((s) => s.uid).join(', ')}.
-                        An administrator can restore them first if they should be updated.
+                      <div className="overflow-auto max-h-72 rounded-xl border border-line">
+                        <table className="data-table">
+                          <thead><tr><th>UID</th><th>Name</th><th>Field</th><th>Now</th><th>In the sheet</th></tr></thead>
+                          <tbody>
+                            {preview.changedStudents.flatMap((student) => student.diffs.map((diff, i) => (
+                              <tr key={`${student.uid}-${diff.field}`}>
+                                <td className="tabular-nums">{i === 0 ? student.uid : ''}</td>
+                                <td>{i === 0 ? student.name : ''}</td>
+                                <td>{diff.field}</td>
+                                <td className="text-muted line-through decoration-slate-300">{formatValue(diff.from)}</td>
+                                <td className="font-semibold">{formatValue(diff.to)}</td>
+                              </tr>
+                            )))}
+                          </tbody>
+                        </table>
                       </div>
-                    )}
+                    </div>
+                  )}
 
-                    {preview.errors.length > 0 && (
-                      <div className="alert-error text-sm">
-                        <div className="font-semibold mb-1">Rows that cannot be imported:</div>
-                        <ul className="space-y-0.5">
-                          {preview.errors.slice(0, 20).map((err) => (
-                            <li key={`${err.row}-${err.uid}`}>Row {err.row}{err.uid ? ` (${err.uid})` : ''}: {err.message}</li>
-                          ))}
-                        </ul>
-                        <label className="flex items-center gap-2 mt-2">
-                          <input type="checkbox" checked={acceptErrors} onChange={(e) => setAcceptErrors(e.target.checked)} />
-                          Skip these {preview.summary.errors} rows and import the rest
-                        </label>
-                      </div>
-                    )}
+                  {preview.newStudents.length > 0 && (
+                    <p className="m-0 text-sm text-slate-600">
+                      <span className="font-semibold">New:</span> {preview.newStudents.slice(0, 15).map((s) => s.uid).join(', ')}
+                      {preview.newStudents.length > 15 ? ` and ${preview.summary.new - 15} more` : ''}
+                    </p>
+                  )}
 
-                    {preview.ignoredFields?.length > 0 && (
-                      <div className="alert-info text-sm">
-                        Ignored columns: {preview.ignoredFields.join(', ')}. Marks can only be set through Evaluation Marks Import.
-                      </div>
-                    )}
+                  {preview.inRecycleBin.length > 0 && (
+                    <div className="alert-warning text-sm">
+                      In the recycle bin, so skipped: {preview.inRecycleBin.map((s) => s.uid).join(', ')}.
+                      An admin can restore them first if they should be updated.
+                    </div>
+                  )}
 
+                  {preview.errors.length > 0 && (
+                    <div className="alert-error text-sm">
+                      <div className="font-semibold mb-1">Rows that can&apos;t be imported:</div>
+                      <ul className="space-y-0.5">
+                        {preview.errors.slice(0, 20).map((err) => (
+                          <li key={`${err.row}-${err.uid}`}>Row {err.row}{err.uid ? ` (${err.uid})` : ''}: {err.message}</li>
+                        ))}
+                      </ul>
+                      <label className="flex items-center gap-2 mt-2">
+                        <input type="checkbox" checked={acceptErrors} onChange={(e) => setAcceptErrors(e.target.checked)} />
+                        Skip these {preview.summary.errors} rows and import the rest
+                      </label>
+                    </div>
+                  )}
+
+                  {preview.ignoredFields?.length > 0 && (
+                    <div className="alert-info text-sm">
+                      Ignored columns: {preview.ignoredFields.join(', ')}. Marks are imported from Import marks.
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+                    <span className="text-[13px] text-muted">You can undo the latest import afterwards.</span>
                     <button
+                      type="button"
                       onClick={handleImport}
                       disabled={
                         importing
@@ -647,85 +511,202 @@ const ExcelUpload = () => {
                       className="btn-primary"
                     >
                       {importing
-                        ? 'Importing...'
+                        ? 'Importing…'
                         : `Import ${preview.summary.new} new${importMode === 'update' ? `, update ${preview.summary.willUpdate}` : ''}`}
                     </button>
-                  </>
-                )}
-              </div>
-            </>
+                  </div>
+                </>
+              )}
+            </section>
           )}
 
           {lastImport && !lastImport.undoneAt && (
-            <>
-              <hr className="border-gray-100" />
-              <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
-                <span>
-                  Last import: {new Date(lastImport.createdAt).toLocaleString()} by {lastImport.createdBy}
-                  {' '}({lastImport.counts?.inserted || 0} added, {lastImport.counts?.updated || 0} updated)
+            <section className="section-card px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col">
+                <span className="text-sm font-semibold">Last import</span>
+                <span className="text-[13px] text-muted">
+                  {new Date(lastImport.createdAt).toLocaleString()} by {lastImport.createdBy}
+                  {' · '}{lastImport.counts?.inserted || 0} added, {lastImport.counts?.updated || 0} updated
                 </span>
-                <button onClick={handleUndoImport} disabled={undoing} className="btn-secondary">
-                  {undoing ? 'Undoing...' : 'Undo last import'}
-                </button>
               </div>
-            </>
+              <button type="button" onClick={handleUndoImport} disabled={undoing} className="btn-secondary">
+                {undoing ? 'Undoing…' : 'Undo this import'}
+              </button>
+            </section>
           )}
 
-          <hr className="border-gray-100" />
-          <div className="alert-info">
-            <strong>How importing works:</strong> UID is required for every row. Nothing is saved until you review the preview and click Import.
-            Blank cells never erase existing data, and marks cannot be changed from this page. Max file size 5 MB.
-          </div>
-        </div>
-      </div>
+          <p className="m-0 text-[13px] text-muted">
+            Blank cells never erase saved details, and marks can&apos;t be changed from this page.
+          </p>
+        </>
+      )}
 
-      {/* Section 2 — External Evaluators */}
-      <UploadSection
-        title="External Evaluators (Industry)"
-        subtitle="Import external evaluators from Excel"
-        templateLabel="Download External Evaluator Template"
-        fileInputLabel="Select Excel File"
-        onDownloadTemplate={handleDownloadExternalMentorTemplate}
-        fileState={externalMentorFile}
-        onFileChange={handleExternalMentorFileChange}
-        onParse={handleParseExternalMentorFile}
-        isParsing={externalMentorLoading}
-        parsedRows={parsedExternalMentors}
-        previewColumns={[{ key: 'name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' }]}
-        onImport={handleImportExternalMentors}
-        isImporting={externalMentorImporting}
-        importLabel="Import External Evaluators"
-        alertMsg={externalMentorMessage}
-        existingList={externalMentorList}
-        existingLoading={loadingExternalMentorList}
-        existingLabel="Current External Evaluators"
-      />
+      {tab === 'external' && (
+        <PeopleImport
+          id="external"
+          who="industry evaluators"
+          onDownloadTemplate={handleDownloadExternalMentorTemplate}
+          file={externalMentorFile}
+          onFileChange={handleExternalMentorFileChange}
+          onParse={handleParseExternalMentorFile}
+          parsing={externalMentorLoading}
+          rows={parsedExternalMentors}
+          onImport={handleImportExternalMentors}
+          importing={externalMentorImporting}
+          message={externalMentorMessage}
+          existing={externalMentorList}
+          existingLoading={loadingExternalMentorList}
+        />
+      )}
 
-      {/* Section 3 — Internal Examiners */}
-      <div className="mt-6">
-        <UploadSection
-          title="Internal Examiners (Faculty)"
-          subtitle="Import internal examiners from Excel"
-          templateLabel="Download Internal Examiner Template"
-          fileInputLabel="Select Excel File"
+      {tab === 'internal' && (
+        <PeopleImport
+          id="internal"
+          who="faculty examiners"
           onDownloadTemplate={handleDownloadInternalMentorTemplate}
-          fileState={internalMentorFile}
+          file={internalMentorFile}
           onFileChange={handleInternalMentorFileChange}
           onParse={handleParseInternalMentorFile}
-          isParsing={internalMentorLoading}
-          parsedRows={parsedInternalMentors}
-          previewColumns={[{ key: 'name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' }]}
+          parsing={internalMentorLoading}
+          rows={parsedInternalMentors}
           onImport={handleImportInternalMentors}
-          isImporting={internalMentorImporting}
-          importLabel="Import Internal Examiners"
-          alertMsg={internalMentorMessage}
-          existingList={internalMentorList}
+          importing={internalMentorImporting}
+          message={internalMentorMessage}
+          existing={internalMentorList}
           existingLoading={loadingInternalMentorList}
-          existingLabel="Current Internal Examiners"
         />
-      </div>
+      )}
     </div>
   );
 };
+
+// Layout pieces ("SPIT Navy" design, approved 2026-11-02). Defined outside the page so
+// they keep their identity between renders.
+
+const Steps = ({ current, labels }) => (
+  <ol className="m-0 p-0 list-none flex flex-wrap gap-2" aria-label="Steps">
+    {labels.map((label, i) => {
+      const n = i + 1;
+      const state = n < current ? 'done' : n === current ? 'now' : 'later';
+      return (
+        <li key={label} aria-current={state === 'now' ? 'step' : undefined}
+          className={`flex items-center gap-2 h-9 pl-1.5 pr-3.5 rounded-full text-[13px] font-semibold border
+            ${state === 'now' ? 'bg-navy text-white border-navy' : state === 'done' ? 'bg-green-50 text-green-800 border-green-200' : 'bg-white text-muted border-line'}`}
+        >
+          <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs
+            ${state === 'now' ? 'bg-white text-navy' : state === 'done' ? 'bg-green-700 text-white' : 'bg-slate-100'}`}
+          >
+            {state === 'done' ? '✓' : n}
+          </span>
+          {label}
+        </li>
+      );
+    })}
+  </ol>
+);
+
+const TILE = {
+  green: 'bg-green-50 border-green-200 text-green-800',
+  blue: 'bg-accent-50 border-accent-200 text-accent-700',
+  gray: 'bg-slate-50 border-line text-slate-600',
+  orange: 'bg-attention-50 border-attention-200 text-attention-800',
+};
+const Tile = ({ tone, value, label }) => (
+  <div className={`rounded-[10px] border px-4 py-3 flex flex-col ${TILE[tone]}`}>
+    <span className="text-2xl font-extrabold tabular-nums">{value}</span>
+    <span className="text-[13px] font-semibold">{label}</span>
+  </div>
+);
+
+const Alert = ({ message }) => (message.text ? (
+  <div className={`alert-${message.type === 'success' ? 'success' : message.type === 'warning' ? 'warning' : 'error'}`} role="status">
+    <div className="whitespace-pre-wrap">{message.text}</div>
+  </div>
+) : null);
+
+const FilePicker = ({ id, file, onChange }) => (
+  <label htmlFor={id}
+    className="flex flex-col items-center justify-center gap-1 px-6 py-7 rounded-xl border-2 border-dashed border-slate-300 bg-page text-center cursor-pointer hover:border-accent-600"
+  >
+    <span className="text-sm font-semibold text-ink">{file ? file.name : 'Choose an Excel file'}</span>
+    <span className="text-[13px] text-muted">{file ? `${(file.size / 1024).toFixed(1)} KB · click to pick another` : '.xlsx or .xls, up to 5 MB'}</span>
+    <input id={id} type="file" accept=".xlsx,.xls" onChange={onChange} className="sr-only" />
+  </label>
+);
+
+const PEOPLE_COLUMNS = [{ key: 'name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' }];
+
+const PeopleImport = ({
+  id, who, onDownloadTemplate, file, onFileChange, onParse, parsing, rows, onImport, importing, message, existing, existingLoading,
+}) => (
+  <>
+    <Alert message={message} />
+    <section className="section-card px-6 py-5 flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="section-title m-0">Add {who}</h2>
+          <p className="m-0 mt-1 text-[13px] text-muted">Columns: Name, Email, Phone. Someone already listed (same email) is updated.</p>
+        </div>
+        <button type="button" onClick={onDownloadTemplate} className="btn-secondary">Download the template</button>
+      </div>
+      <FilePicker id={`${id}-file`} file={file} onChange={onFileChange} />
+      <div>
+        <button type="button" onClick={onParse} disabled={!file || parsing} className="btn-primary">
+          {parsing ? 'Reading the sheet…' : 'Check the sheet'}
+        </button>
+      </div>
+      {rows.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <p className="m-0 text-sm">
+            <span className="font-semibold">{rows.length} people ready to import.</span>
+            {rows.length > 10 ? ' Showing the first 10.' : ''}
+          </p>
+          <div className="overflow-auto max-h-64 rounded-xl border border-line">
+            <table className="data-table">
+              <thead><tr>{PEOPLE_COLUMNS.map((c) => <th key={c.key}>{c.label}</th>)}</tr></thead>
+              <tbody>
+                {rows.slice(0, 10).map((row) => (
+                  <tr key={`${row.email}-${row.name}`}>{PEOPLE_COLUMNS.map((c) => <td key={c.key}>{row[c.key]}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex justify-end">
+            <button type="button" onClick={onImport} disabled={importing} className="btn-primary">
+              {importing ? 'Importing…' : `Import ${rows.length} ${who}`}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+
+    <section className="section-card overflow-hidden">
+      <div className="px-6 py-4 border-b border-line flex items-center justify-between">
+        <h2 className="section-title m-0">Already in the portal</h2>
+        <span className="badge-gray">{existing.length}</span>
+      </div>
+      {existingLoading ? (
+        <p className="m-0 px-6 py-5 text-sm text-muted">Loading…</p>
+      ) : existing.length ? (
+        <div className="overflow-auto max-h-96">
+          <table className="data-table">
+            <thead><tr><th>#</th>{PEOPLE_COLUMNS.map((c) => <th key={c.key}>{c.label}</th>)}<th>Added</th></tr></thead>
+            <tbody>
+              {existing.map((item, i) => (
+                <tr key={item._id}>
+                  <td className="text-muted tabular-nums">{i + 1}</td>
+                  {PEOPLE_COLUMNS.map((c) => <td key={c.key}>{item[c.key]}</td>)}
+                  <td className="tabular-nums">{localDay(item.createdAt) || '–'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="m-0 px-6 py-5 text-sm text-muted">No {who} yet. Import a sheet above.</p>
+      )}
+    </section>
+  </>
+);
 
 export default ExcelUpload;
