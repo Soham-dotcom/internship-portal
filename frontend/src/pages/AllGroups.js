@@ -66,16 +66,16 @@ const AllGroups = () => {
   const [assignMentorType, setAssignMentorType] = useState('external');
   const [selectedMentorId, setSelectedMentorId] = useState('');
   const [assigningMentorByGroupId, setAssigningMentorByGroupId] = useState({});
+  const [view, setView] = useState('all');
 
+  // Reloads quietly: an action's own message ("Assigned …") stays on screen, and the
+  // page is not swapped for a spinner after the first load.
   const fetchGroups = useCallback(async () => {
-    setLoading(true);
-    setMessage({ type: '', text: '' });
     try {
       const response = await listGroupsWithMentors();
       if (response.data.success) {
         setGroups(response.data.data);
         setFilteredGroups(response.data.data);
-        setMessage({ type: 'success', text: `Loaded ${response.data.count} groups` });
       }
     } catch (error) {
       setMessage({ type: 'error', text: error.response?.data?.message || 'Error loading groups' });
@@ -705,203 +705,152 @@ const AllGroups = () => {
     : assigningGroup?.internalMentor?._id;
   const selectableMentorsForAssign = mentorsForAssign.filter(m => !m.isAssigned || m._id === currentAssignedMentorId);
 
+  const missingExaminer = (g) => !g.externalMentor || !g.internalMentor;
+  const VIEWS = [
+    { key: 'all', label: 'All', test: () => true },
+    { key: 'missing', label: 'Missing an examiner', test: missingExaminer },
+    { key: 'notMailed', label: 'Not mailed', test: (g) => !g.mailSent },
+  ];
+  const shownGroups = filteredGroups.filter(VIEWS.find((v) => v.key === view).test);
+  const bothAssigned = groups.filter((g) => !missingExaminer(g)).length;
+  const mailed = groups.filter((g) => g.mailSent).length;
+
   return (
     <div className="page-container">
-      {/* Page Header */}
-      <div className="page-header">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="page-title">Evaluation Group Overview</h1>
-          <p className="page-subtitle">View and manage evaluation groups and evaluator assignments</p>
+          <h1 className="page-title m-0">Groups &amp; examiners</h1>
+          <p className="page-subtitle">Give every group an industry evaluator and a faculty examiner, then mail them their group.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={fetchGroups} className="btn-secondary">Refresh</button>
-          <button onClick={openDraftModal} className="btn-secondary">Edit Mail Draft</button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button type="button" onClick={openDraftModal} className="btn-secondary">Mail draft</button>
           {groups.length > 0 && (
             <>
-              <button onClick={handleAllocateExternalMentorsToAll} className="btn-secondary">Allocate External Evaluators</button>
-              <button onClick={handleAllocateInternalMentorsToAll} className="btn-secondary">Allocate Internal Examiners</button>
-              <button onClick={handleSyncMentors} className="btn-secondary">Sync Evaluators</button>
-              <button onClick={handleExportAll} className="btn-secondary">Export All Groups</button>
-              <button onClick={handleUnassignAllGroups} className="btn-danger">Unassign All Groups</button>
+              <button type="button" onClick={handleExportAll} className="btn-secondary">Export all</button>
+              <details className="relative">
+                <summary className="btn-primary list-none cursor-pointer select-none">All groups ▾</summary>
+                <div className="absolute right-0 z-20 mt-2 w-64 bg-white border border-line rounded-xl shadow-lg p-1.5 flex flex-col">
+                  <MenuItem onClick={handleAllocateExternalMentorsToAll}>Give every group an industry evaluator</MenuItem>
+                  <MenuItem onClick={handleAllocateInternalMentorsToAll}>Give every group a faculty examiner</MenuItem>
+                  <MenuItem onClick={handleSyncMentors}>Repair examiner "assigned" flags</MenuItem>
+                  <MenuItem onClick={fetchGroups}>Reload</MenuItem>
+                  <hr className="my-1 border-line" />
+                  <MenuItem danger onClick={handleUnassignAllGroups}>Break up all groups</MenuItem>
+                </div>
+              </details>
             </>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Alert Message */}
       {message.text && (
-        <div className={`alert-${message.type === 'success' ? 'success' : message.type === 'warning' ? 'warning' : message.type === 'info' ? 'info' : 'error'}`}>
+        <div className={`alert-${message.type === 'success' ? 'success' : message.type === 'warning' ? 'warning' : message.type === 'info' ? 'info' : 'error'}`} role="status">
           {message.text}
         </div>
       )}
 
-      {/* KPI Summary */}
       {groups.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-          <div className="stat-card">
-            <p className="stat-label">Total Groups</p>
-            <p className="stat-value">{groups.length}</p>
-          </div>
-          <div className="stat-card">
-            <p className="stat-label">Total Students Assigned</p>
-            <p className="stat-value">{totalStudentsAll}</p>
-          </div>
-          <div className="stat-card">
-            <p className="stat-label">Avg Students per Group</p>
-            <p className="stat-value">{avgSize}</p>
-          </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <MiniStat label="Groups" value={groups.length} />
+          <MiniStat label="Students in groups" value={totalStudentsAll} hint={`about ${avgSize} per group`} />
+          <MiniStat label="Both examiners" value={`${bothAssigned} / ${groups.length}`} warn={bothAssigned < groups.length} />
+          <MiniStat label="Mailed" value={`${mailed} / ${groups.length}`} warn={mailed < groups.length} />
         </div>
       )}
 
-      {/* Search */}
-      <div className="section-card mb-4">
-        <div className="section-card-body">
-          <label className="form-label">Search Groups</label>
-          <div className="flex gap-3 items-center">
-            <div className="relative flex-1">
-              <input
-                type="text"
-                placeholder="Search by student name or evaluator name..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="form-input"
-              />
-              {searching && <div className="absolute right-3 top-1/2 -translate-y-1/2 loading-spinner" style={{width:'18px',height:'18px'}}></div>}
-            </div>
-            {searchQuery && (
-              <button onClick={() => { setSearchQuery(''); setFilteredGroups(groups); setMessage({ type: '', text: '' }); }} className="btn-secondary">
-                Clear
-              </button>
-            )}
-          </div>
-          {searchQuery && <p className="mt-1 text-xs text-gray-500">Showing {filteredGroups.length} of {groups.length} groups</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Show">
+          {VIEWS.map(({ key, label, test }) => (
+            <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}
+              className={`h-9 px-3.5 rounded-full text-[13px] font-semibold border
+                ${view === key ? 'bg-navy text-white border-navy' : 'bg-white text-slate-700 border-slate-300 hover:border-accent-600'}`}
+            >
+              {label}<span className={`ml-1.5 ${view === key ? 'text-navy-200' : 'text-muted'}`}>{filteredGroups.filter(test).length}</span>
+            </button>
+          ))}
         </div>
+        <label className="relative flex-[1_1_260px]">
+          <span className="sr-only">Search groups</span>
+          <input type="search" placeholder="Search by student or examiner name" value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)} className="form-input" />
+          {searching && <span className="absolute right-3 top-1/2 -translate-y-1/2 loading-spinner" style={{ width: '18px', height: '18px' }} />}
+        </label>
+        {shownGroups.length > 0 && (
+          <div className="flex gap-3 text-[13px] font-semibold">
+            <button type="button" onClick={expandAll} className="text-accent-700 hover:underline">Show all students</button>
+            <button type="button" onClick={collapseAll} className="text-accent-700 hover:underline">Hide</button>
+          </div>
+        )}
       </div>
 
-      {/* Expand/Collapse Controls */}
-      {filteredGroups.length > 0 && (
-        <div className="flex gap-2 mb-4">
-          <button onClick={expandAll} className="btn-secondary" style={{fontSize:'13px',padding:'6px 14px'}}>Expand All</button>
-          <button onClick={collapseAll} className="btn-secondary" style={{fontSize:'13px',padding:'6px 14px'}}>Collapse All</button>
-        </div>
-      )}
-
-      {/* Groups List */}
-      {filteredGroups.length === 0 ? (
-        <div className="section-card">
-          <div className="section-card-body text-center py-16">
-            <p className="text-gray-500 text-sm">
-              {searchQuery ? `No groups match the search term "${searchQuery}".` : 'No evaluation groups have been created yet. Use the Group Formation System to create groups.'}
-            </p>
-          </div>
+      {shownGroups.length === 0 ? (
+        <div className="section-card px-6 py-12 text-center text-sm text-muted">
+          {groups.length === 0
+            ? <>No groups yet. <a href="/groups">Make groups</a> first.</>
+            : searchQuery ? `No groups match "${searchQuery}".` : 'No groups in this view.'}
         </div>
       ) : (
-        <div className="space-y-4">
-          {filteredGroups.map((group) => {
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {shownGroups.map((group) => {
             const isExpanded = expandedGroups.has(group._id);
             return (
-              <div key={group._id} className="section-card overflow-hidden">
-                {/* Group Row Header */}
-                <div className="section-card-header flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => toggleGroup(group._id)}
-                      className="text-gray-400 hover:text-gray-700 font-bold text-sm w-6"
-                    >
-                      {isExpanded ? 'â–¼' : 'â–¶'}
-                    </button>
-                    <div>
-                      <h3 className="section-title mb-0">{group.groupName}</h3>
-                      <p className="text-xs text-gray-500 mt-0.5">{group.studentCount} student{group.studentCount !== 1 ? 's' : ''}</p>
-                    </div>
-                    <div className="ml-4 flex gap-4 text-xs">
-                      {group.externalMentor
-                        ? <span className="badge badge-blue">External Evaluator: {group.externalMentor.name}</span>
-                        : <span className="badge badge-red">No external evaluator</span>}
-                      {group.internalMentor
-                        ? <span className="badge badge-green">Internal Examiner: {group.internalMentor.name}</span>
-                        : <span className="badge badge-red">No internal examiner</span>}
-                    </div>
+              <article key={group._id} className="section-card overflow-hidden flex flex-col">
+                <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-2 border-b border-line">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="m-0 text-base font-bold text-ink">{group.groupName}</h2>
+                    <span className="badge-blue">{group.studentCount} student{group.studentCount !== 1 ? 's' : ''}</span>
+                    {group.mailSent ? <span className="badge-green">Mailed</span> : <span className="badge-gray">Not mailed</span>}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {!group.externalMentor && (
-                      <button onClick={() => handleAllocateExternalMentorToGroup(group._id, group.groupName)} className="btn-secondary" style={{fontSize:'12px',padding:'4px 10px'}}>
-                        Assign External Evaluator
-                      </button>
-                    )}
-                    {!group.internalMentor && (
-                      <button onClick={() => handleAllocateInternalMentorToGroup(group._id, group.groupName)} className="btn-secondary" style={{fontSize:'12px',padding:'4px 10px'}}>
-                        Assign Internal Examiner
-                      </button>
-                    )}
-
-                    {/* Manual mentor assignment/change (does not replace random allocation) */}
-                    <button
-                      onClick={() => handleOpenAssignMentorModal(
-                        group,
-                        group.externalMentor ? 'external' : group.internalMentor ? 'internal' : 'external'
-                      )}
-                      disabled={!!assigningMentorByGroupId[group._id]}
-                      className="btn-secondary"
-                      style={{fontSize:'12px',padding:'4px 10px'}}
-                    >
-                      {(group.externalMentor || group.internalMentor) ? 'Change Evaluator' : 'Assign Evaluator'}
-                    </button>
-
-                    <button onClick={() => handleOpenEditModal(group)} className="btn-secondary" style={{fontSize:'12px',padding:'4px 10px'}}>Edit</button>
-                    <button onClick={() => handleExportSingleGroup(group)} className="btn-secondary" style={{fontSize:'12px',padding:'4px 10px'}}>Export</button>
-                    <button
-                      onClick={() => handleSendMailToGroupMentor(group)}
-                      disabled={!!sendingMailByGroupId[group._id]}
-                      className="btn-secondary"
-                      style={{fontSize:'12px',padding:'4px 10px'}}
-                    >
-                      {sendingMailByGroupId[group._id] ? 'Sending...' : 'Send Mail'}
-                    </button>
-                    <button onClick={() => handleUnassignGroup(group)} className="btn-danger" style={{fontSize:'12px',padding:'4px 10px'}}>Unassign</button>
-                  </div>
+                  <button type="button" onClick={() => toggleGroup(group._id)} aria-expanded={isExpanded}
+                    className="text-[13px] font-semibold text-accent-700 hover:underline"
+                  >
+                    {isExpanded ? 'Hide students' : 'Show students'}
+                  </button>
                 </div>
 
-                {/* Student Table (expanded) */}
+                <div className="px-5 py-3 flex flex-col gap-2.5">
+                  <ExaminerRow role="Industry evaluator" person={group.externalMentor} tone="bg-attention-100 text-attention-800"
+                    onAssign={() => handleAllocateExternalMentorToGroup(group._id, group.groupName)}
+                    onPick={() => handleOpenAssignMentorModal(group, 'external')} busy={!!assigningMentorByGroupId[group._id]} />
+                  <ExaminerRow role="Faculty examiner" person={group.internalMentor} tone="bg-accent-100 text-blue-800"
+                    onAssign={() => handleAllocateInternalMentorToGroup(group._id, group.groupName)}
+                    onPick={() => handleOpenAssignMentorModal(group, 'internal')} busy={!!assigningMentorByGroupId[group._id]} />
+                </div>
+
                 {isExpanded && (
-                  <div className="section-card-body p-0">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>Student Name</th>
-                          <th>UID</th>
-                          <th>Branch</th>
-                          <th>Company</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {group.students.map((student, idx) => (
-                          <tr key={student.uid}>
-                            <td>{idx + 1}</td>
-                            <td className="font-medium">{student.name}</td>
-                            <td>{student.uid}</td>
-                            <td><span className="badge badge-blue">{student.branch}</span></td>
-                            <td>{student.company || '—'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ul className="m-0 p-0 list-none border-t border-line">
+                    {group.students.map((student) => (
+                      <li key={student.uid} className="px-5 py-2 border-t border-slate-100 first:border-t-0 flex items-center justify-between gap-3">
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-sm font-semibold truncate">{student.name}</span>
+                          <span className="text-xs text-muted truncate">{student.uid}{student.company ? ` · ${student.company}` : ''}</span>
+                        </div>
+                        {student.branch && <span className="text-[11px] font-bold text-slate-600 bg-slate-100 rounded px-1.5 py-0.5 shrink-0">{student.branch}</span>}
+                      </li>
+                    ))}
+                  </ul>
                 )}
-              </div>
+
+                <div className="mt-auto px-5 py-3 border-t border-line bg-page flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => handleSendMailToGroupMentor(group)} disabled={!!sendingMailByGroupId[group._id]} className="btn-primary h-9">
+                    {sendingMailByGroupId[group._id] ? 'Sending…' : group.mailSent ? 'Mail again' : 'Send mail'}
+                  </button>
+                  <button type="button" onClick={() => handleOpenEditModal(group)} className="btn-secondary h-9">Edit</button>
+                  <button type="button" onClick={() => handleExportSingleGroup(group)} className="btn-secondary h-9">Export</button>
+                  <button type="button" onClick={() => handleUnassignGroup(group)} className="ml-auto text-[13px] font-semibold text-red-700 hover:underline">Break up</button>
+                </div>
+              </article>
             );
           })}
         </div>
       )}
-
       {/* Edit Group Modal */}
       {editModalOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded border border-gray-200 shadow-xl w-full max-w-md">
+        <div className="fixed inset-0 bg-navy/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-card border border-line shadow-xl w-full max-w-md">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <h2 className="text-base font-semibold text-gray-900">Edit Group</h2>
-              <button onClick={handleCloseEditModal} className="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+              <h2 className="section-title m-0">Edit Group</h2>
+              <button onClick={handleCloseEditModal} aria-label="Close" className="text-muted hover:text-ink text-xl leading-none">&times;</button>
             </div>
             <div className="px-6 py-5 space-y-4">
               <div>
@@ -958,13 +907,13 @@ const AllGroups = () => {
 
       {/* Assign/Change Mentor Modal */}
       {assignMentorModalOpen && assigningGroup && (
-        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded border border-gray-200 shadow-xl w-full max-w-md">
+        <div className="fixed inset-0 bg-navy/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-card border border-line shadow-xl w-full max-w-md">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <h2 className="text-base font-semibold text-gray-900">
+              <h2 className="section-title m-0">
                 {assigningGroup.externalMentor ? 'Change Evaluator' : 'Assign Evaluator'}
               </h2>
-              <button onClick={handleCloseAssignMentorModal} className="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+              <button onClick={handleCloseAssignMentorModal} aria-label="Close" className="text-muted hover:text-ink text-xl leading-none">&times;</button>
             </div>
 
             <div className="px-6 py-5 space-y-4">
@@ -1030,11 +979,11 @@ const AllGroups = () => {
 
       {/* Edit Mail Draft Modal */}
       {draftModalOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded border border-gray-200 shadow-xl w-full max-w-lg">
+        <div className="fixed inset-0 bg-navy/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-card border border-line shadow-xl w-full max-w-lg">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <h2 className="text-base font-semibold text-gray-900">Edit Mail Draft</h2>
-              <button onClick={closeDraftModal} className="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+              <h2 className="section-title m-0">Edit Mail Draft</h2>
+              <button onClick={closeDraftModal} aria-label="Close" className="text-muted hover:text-ink text-xl leading-none">&times;</button>
             </div>
             <div className="px-6 py-5 space-y-4">
               {!!draftModalError && (
@@ -1098,11 +1047,11 @@ const AllGroups = () => {
 
       {/* Send Mail Modal */}
       {sendMailModalOpen && mailGroup && (
-        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded border border-gray-200 shadow-xl w-full max-w-md">
+        <div className="fixed inset-0 bg-navy/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-card border border-line shadow-xl w-full max-w-md">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <h2 className="text-base font-semibold text-gray-900">Send Mail</h2>
-              <button onClick={closeSendMailModal} className="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+              <h2 className="section-title m-0">Send Mail</h2>
+              <button onClick={closeSendMailModal} aria-label="Close" className="text-muted hover:text-ink text-xl leading-none">&times;</button>
             </div>
 
             <div className="px-6 py-5 space-y-4">
@@ -1226,5 +1175,44 @@ const AllGroups = () => {
     </div>
   );
 };
+
+// Layout pieces ("SPIT Navy" design, approved 2026-11-02).
+
+const MiniStat = ({ label, value, hint, warn }) => (
+  <div className={`bg-white border rounded-xl px-4 py-3 flex flex-col ${warn ? 'border-attention-200' : 'border-line'}`}>
+    <span className="text-xs font-semibold text-muted">{label}</span>
+    <span className={`text-xl font-extrabold ${warn ? 'text-attention-800' : 'text-navy'}`}>{value}</span>
+    {hint && <span className="text-xs text-muted">{hint}</span>}
+  </div>
+);
+
+// A menu entry that closes its <details> menu before running.
+const MenuItem = ({ onClick, danger, children }) => (
+  <button
+    type="button"
+    onClick={(e) => { e.currentTarget.closest('details').open = false; onClick(); }}
+    className={`text-left px-3 py-2 rounded-lg text-sm font-medium hover:bg-page ${danger ? 'text-red-700' : 'text-ink'}`}
+  >
+    {children}
+  </button>
+);
+
+const initials = (name) => String(name || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+
+const ExaminerRow = ({ role, person, tone, onAssign, onPick, busy }) => (
+  <div className="flex items-center gap-3">
+    <span className={`w-9 h-9 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${person ? tone : 'bg-slate-100 text-slate-400'}`} aria-hidden="true">
+      {person ? initials(person.name) : '?'}
+    </span>
+    <div className="flex flex-col min-w-0 flex-1">
+      <span className={`text-sm font-semibold truncate ${person ? '' : 'text-attention-800'}`}>{person ? person.name : 'Not assigned'}</span>
+      <span className="text-xs text-muted truncate">{role}{person?.email ? ` · ${person.email}` : ''}</span>
+    </div>
+    <div className="flex gap-3 text-[13px] font-semibold shrink-0">
+      {!person && <button type="button" onClick={onAssign} className="text-accent-700 hover:underline">Assign at random</button>}
+      <button type="button" onClick={onPick} disabled={busy} className="text-accent-700 hover:underline disabled:opacity-50">{person ? 'Change' : 'Pick'}</button>
+    </div>
+  </div>
+);
 
 export default AllGroups;

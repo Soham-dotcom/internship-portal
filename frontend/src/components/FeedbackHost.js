@@ -68,20 +68,20 @@ const FeedbackHost = () => {
   return (
     <>
       {dialog && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" role="presentation">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-navy/50 p-4" role="presentation">
           <div
             ref={panelRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="feedback-title"
             aria-describedby={dialog.message ? 'feedback-message' : undefined}
-            className="w-full max-w-md rounded-lg bg-white shadow-xl"
+            className="w-full max-w-md rounded-card bg-white shadow-xl"
             onKeyDown={onKeyDown}
           >
             <div className="px-5 pt-5">
-              <h2 id="feedback-title" className="text-base font-semibold text-gray-900">{dialog.title}</h2>
+              <h2 id="feedback-title" className="text-base font-bold text-ink">{dialog.title}</h2>
               {dialog.message && (
-                <p id="feedback-message" className="mt-2 text-sm text-gray-600 whitespace-pre-line">{dialog.message}</p>
+                <p id="feedback-message" className="mt-2 text-sm text-slate-600 whitespace-pre-line">{dialog.message}</p>
               )}
               {dialog.kind === 'prompt' && (
                 <div className="mt-3">
@@ -96,7 +96,7 @@ const FeedbackHost = () => {
                     autoComplete="off"
                   />
                   {dialog.minLength > 0 && !valid && (
-                    <p className="mt-1 text-xs text-gray-500">At least {dialog.minLength} characters.</p>
+                    <p className="mt-1 text-xs text-muted">At least {dialog.minLength} characters.</p>
                   )}
                 </div>
               )}
