@@ -2,10 +2,11 @@ import React from 'react';
 import { getChangeRequests, approveChangeRequest, rejectChangeRequest } from '../../api/axios';
 import useApiData from '../../hooks/useApiData';
 import LoadGate from '../../components/LoadGate';
+import { ReviewCard, ReviewQueue } from '../../components/ReviewQueue';
 import { promptDialog, toast } from '../../ui/feedback';
 import { localDay } from '../../utils/dates';
 
-// Office test page for students' corrections (ROLE_ACCESS_PLAN T7/T16).
+// Students' corrections to their internship details (ROLE_ACCESS_PLAN T7/T16).
 
 const LABELS = {
   startDate: 'Start date', endDate: 'End date', internshipTitle: 'Internship title', companyLocation: 'Company location',
@@ -51,38 +52,46 @@ const ChangeRequests = () => {
   };
 
   return (
-    <div className="page-container">
-      <div className="page-header">
-        <h1 className="page-title">Students' corrections</h1>
-        <p className="page-subtitle">Approve or send back corrections students made to their internship details.</p>
-      </div>
+    <ReviewQueue
+      title="Corrections"
+      subtitle="Students' corrections to their internship details. Approving changes their record."
+      count={data ? data.length : null}
+      empty="Corrections students send appear here."
+    >
       <LoadGate loading={loading} error={error} onRetry={reload}>
-        {data && (data.length === 0 ? <div className="alert-success">Nothing waiting.</div> : (
-          <div className="section-card overflow-x-auto">
-            <table className="data-table">
-              <thead><tr><th>Student</th><th>Requested change</th><th>Asked on</th><th /></tr></thead>
-              <tbody>
-                {data.map((request) => (
-                  <tr key={request._id}>
-                    <td>{request.studentName}<div className="text-xs text-gray-500">{request.uid}</div></td>
-                    <td className="text-sm">
-                      {Object.entries(request.fields).map(([field, v]) => (
-                        <div key={field}>{LABELS[field]}: {show(field, v.from)} → <strong>{show(field, v.to)}</strong></div>
-                      ))}
-                    </td>
-                    <td className="text-sm">{localDay(request.submittedAt)}</td>
-                    <td className="whitespace-nowrap">
-                      <button type="button" className="btn-primary mr-2" onClick={() => approve(request)}>Approve</button>
-                      <button type="button" className="btn-secondary" onClick={() => reject(request)}>Send back</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {data && (
+          <div className="flex flex-col gap-3">
+            {data.map((request) => (
+              <ReviewCard
+                key={request._id}
+                name={request.studentName}
+                uid={request.uid}
+                meta={`asked ${localDay(request.submittedAt)}`}
+                actions={(
+                  <>
+                    <button type="button" className="btn-secondary" onClick={() => reject(request)}>Send back</button>
+                    <button type="button" className="btn-primary" onClick={() => approve(request)}>Approve</button>
+                  </>
+                )}
+              >
+                <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+                  {Object.entries(request.fields).map(([field, v]) => (
+                    <React.Fragment key={field}>
+                      <dt className="text-muted">{LABELS[field]}</dt>
+                      <dd className="m-0">
+                        <span className="text-muted line-through decoration-slate-300">{show(field, v.from)}</span>
+                        {' → '}
+                        <b>{show(field, v.to)}</b>
+                      </dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              </ReviewCard>
+            ))}
           </div>
-        ))}
+        )}
       </LoadGate>
-    </div>
+    </ReviewQueue>
   );
 };
 
