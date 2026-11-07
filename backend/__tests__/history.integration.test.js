@@ -170,3 +170,19 @@ describe('GET /api/audit-logs', () => {
     expect(res.body.data).toEqual(expect.arrayContaining(['internships.create', 'internships.restore']));
   });
 });
+
+describe('company name used by analytics', () => {
+  const { normalizeCompanyName } = require('../utils/companyNormalization');
+
+  it('is filled in when a student is added or their company is edited, like an import does', async () => {
+    const created = await as('staff').post('/api/internships').send({ uid: 'C1', name: 'Chitra', companyName: 'Globex Pvt Ltd' });
+    expect(created.status).toBe(201);
+    let doc = await Internship.findOne({ uid: 'C1' }).lean();
+    expect(doc.standardized_company_name).toBe(normalizeCompanyName('Globex Pvt Ltd'));
+    expect(doc.standardized_company_name).not.toBe('');
+
+    await as('staff').put(`/api/internships/${created.body.data._id}`).send({ companyName: 'Initech' });
+    doc = await Internship.findOne({ uid: 'C1' }).lean();
+    expect(doc.standardized_company_name).toBe(normalizeCompanyName('Initech'));
+  });
+});

@@ -3,6 +3,7 @@
  * whose value actually changed. Dates, numbers and strings are compared by value.
  */
 const { normalize } = require('./studentImport');
+const { withStandardizedCompany } = require('./companyNormalization');
 
 const diffFields = (before, after, fields) => fields
   .filter((field) => normalize(before?.[field]) !== normalize(after?.[field]))
@@ -18,7 +19,8 @@ const updateStudentWithChanges = async (Internship, id, updates) => {
   const before = await Internship.findById(id).select(['uid', ...fields].join(' ')).lean();
   if (!before) return null;
 
-  const doc = await Internship.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true });
+  // The derived company name is saved too, but only the fields asked for are audited.
+  const doc = await Internship.findByIdAndUpdate(id, { $set: withStandardizedCompany(updates) }, { new: true, runValidators: true });
   if (!doc) return null;
 
   return { doc, uid: before.uid, changes: diffFields(before, doc.toObject(), fields) };

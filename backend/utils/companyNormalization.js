@@ -36,7 +36,14 @@ const normalizeCompanyName = (value) => {
   return name;
 };
 
+// Analytics group students by standardized_company_name, so every write that sets a
+// company name (import, add a student, edit) must set it too.
+const withStandardizedCompany = (record) => ('companyName' in record
+  ? { ...record, standardized_company_name: normalizeCompanyName(record.companyName) }
+  : record);
+
 module.exports = {
   normalizeCompanyName,
+  withStandardizedCompany,
   COMPANY_ALIASES,
 };

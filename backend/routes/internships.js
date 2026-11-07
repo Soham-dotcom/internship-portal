@@ -11,6 +11,7 @@ const { requireRole } = require('../middleware/auth');
 const { ensureMarksWritable } = require('../middleware/locks');
 const { updateStudentWithChanges } = require('../utils/changes');
 const { pickAllowed, CREATE_FIELDS, UPDATE_FIELDS } = require('../utils/allowedFields');
+const { withStandardizedCompany } = require('../utils/companyNormalization');
 const { validateMarksUpdate, MARK_FIELDS } = require('../utils/marks');
 const mongoose = require('mongoose');
 
@@ -141,7 +142,7 @@ router.post('/', audit('internships.create', (req) => ({ uid: String(req.body?.u
   try {
     const Internship = getInternshipModel(getYearDb(req.year));
     // Whitelisted: evaluation marks and group assignment are not settable here.
-    const internship = new Internship(pickAllowed(req.body, CREATE_FIELDS));
+    const internship = new Internship(withStandardizedCompany(pickAllowed(req.body, CREATE_FIELDS)));
     await internship.save();
     res.status(201).json({ success: true, data: internship });
   } catch (error) {
