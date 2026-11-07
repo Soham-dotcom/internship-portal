@@ -95,92 +95,74 @@ const Locks = () => {
   const lockFor = (field) => settings?.marksLocks?.find((l) => l.field === field);
 
   return (
-    <div className="page-container">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Locks &amp; Finalisation</h1>
-          <p className="page-subtitle">
-            Protect finished work for academic year {year}. Locked data can only be changed by an administrator, with a recorded reason.
-          </p>
-        </div>
-      </div>
+    <div className="page-container max-w-5xl">
+      <header>
+        <h1 className="page-title m-0">Locks</h1>
+        <p className="page-subtitle">
+          Protect finished work for academic year {year}. Locked data can only be changed by an admin, with a recorded reason.
+        </p>
+      </header>
 
       {message.text && (
         <div className={`alert-${message.type === 'success' ? 'success' : 'error'}`} role="status">{message.text}</div>
       )}
 
       {!settings ? (
-        <div className="flex items-center gap-2 text-sm text-gray-500">
-          <div className="loading-spinner" style={{ width: '18px', height: '18px' }} /> Loading...
-        </div>
+        <p className="m-0 text-sm text-muted">Loading…</p>
       ) : (
         <>
-          <div className="section-card mb-6">
-            <div className="section-card-header">
-              <h2 className="section-title">Academic year {year}</h2>
+          <section aria-labelledby="year-lock-title"
+            className={`rounded-card border px-6 py-5 flex flex-wrap items-center justify-between gap-4
+              ${settings.locked ? 'bg-attention-50 border-attention-200' : 'bg-white border-line'}`}
+          >
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2.5">
+                <h2 id="year-lock-title" className="section-title m-0">Academic year {year}</h2>
+                {settings.locked ? <span className="badge-orange">Locked</span> : <span className="badge-green">Open</span>}
+              </div>
+              <p className="m-0 text-[13px] text-slate-600">
+                {settings.locked
+                  ? `Locked ${when(settings.lockedAt)} by ${settings.lockedBy}${settings.lockReason ? ` (${settings.lockReason})` : ''}. The whole year is read-only for staff.`
+                  : 'Lock the year once results are published, so nothing changes by accident.'}
+              </p>
             </div>
-            <div className="section-card-body flex flex-wrap items-center justify-between gap-4">
-              {settings.locked ? (
-                <p className="text-sm text-gray-700">
-                  <span className="badge-red">Locked</span>{' '}
-                  since {when(settings.lockedAt)} by {settings.lockedBy}
-                  {settings.lockReason ? ` (${settings.lockReason})` : ''}. The whole year is read-only for staff.
-                </p>
-              ) : (
-                <p className="text-sm text-gray-700">
-                  <span className="badge-green">Open</span>{' '}
-                  Lock the year once results are published, so nothing changes by accident.
-                </p>
-              )}
-              <button
-                type="button"
-                className={settings.locked ? 'btn-secondary' : 'btn-danger'}
-                onClick={settings.locked ? handleUnlockYear : handleLockYear}
-                disabled={busy}
-              >
-                {settings.locked ? 'Unlock year' : 'Lock year'}
-              </button>
-            </div>
-          </div>
+            <button
+              type="button"
+              className={settings.locked ? 'btn-secondary' : 'btn-danger'}
+              onClick={settings.locked ? handleUnlockYear : handleLockYear}
+              disabled={busy}
+            >
+              {settings.locked ? 'Unlock year' : 'Lock year'}
+            </button>
+          </section>
 
-          <div className="section-card">
-            <div className="section-card-header">
-              <h2 className="section-title">Marks</h2>
-              <p className="text-sm text-gray-500">Lock each component once its marks are verified. Other components stay editable.</p>
+          <section aria-labelledby="marks-locks-title" className="flex flex-col gap-3">
+            <div>
+              <h2 id="marks-locks-title" className="section-title m-0">Marks</h2>
+              <p className="m-0 mt-1 text-[13px] text-muted">Lock each part once its marks are checked. The other parts stay editable.</p>
             </div>
-            <div className="section-card-body">
-              <table className="data-table">
-                <thead>
-                  <tr><th>Component</th><th>Status</th><th aria-label="Action" /></tr>
-                </thead>
-                <tbody>
-                  {MARK_COMPONENTS.map((component) => {
-                    const lock = lockFor(component.field);
-                    return (
-                      <tr key={component.field}>
-                        <td>{component.label}</td>
-                        <td>
-                          {lock
-                            ? <span><span className="badge-red">Locked</span> {when(lock.lockedAt)} by {lock.lockedBy}</span>
-                            : <span className="badge-green">Open</span>}
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => handleToggleMarks(component, Boolean(lock))}
-                            disabled={busy}
-                          >
-                            {lock ? 'Unlock' : 'Lock'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {MARK_COMPONENTS.map((component) => {
+                const lock = lockFor(component.field);
+                return (
+                  <article key={component.field}
+                    className={`rounded-card border px-4 py-3.5 flex flex-col gap-2 ${lock ? 'bg-attention-50 border-attention-200' : 'bg-white border-line'}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[15px] font-bold">{component.label}</span>
+                      {lock ? <span className="badge-orange">Locked</span> : <span className="badge-green">Open</span>}
+                    </div>
+                    <span className="text-xs text-muted min-h-[1rem]">{lock ? `${when(lock.lockedAt)} by ${lock.lockedBy}` : ''}</span>
+                    <div>
+                      <button type="button" className="btn-secondary h-9" onClick={() => handleToggleMarks(component, Boolean(lock))} disabled={busy}>
+                        {lock ? 'Unlock' : 'Lock'}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
-          </div>
+          </section>
         </>
       )}
     </div>

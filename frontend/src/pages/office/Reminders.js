@@ -4,14 +4,21 @@ import {
 } from '../../api/axios';
 import { confirmDialog, toast } from '../../ui/feedback';
 
-// Office test page for reminders (roadmap 6.3 / ROLE_ACCESS_PLAN T16d): nothing is
-// ever sent until an admin presses Send and confirms.
+// Reminders (roadmap 6.3 / ROLE_ACCESS_PLAN T16d): nothing is ever sent until an admin
+// presses Send and confirms. "SPIT Navy" design, approved 2026-11-02.
 
 const GROUPS = [
-  ['weeklyReports', 'Students with overdue weekly reports'],
-  ['documents', 'Students with overdue documents'],
-  ['marks', 'Evaluators who have not submitted marks'],
+  ['weeklyReports', 'Weekly reports', 'Students with overdue weekly reports'],
+  ['documents', 'Documents', 'Students with overdue documents'],
+  ['marks', 'Marks', 'Examiners who have not submitted marks'],
 ];
+
+const Figure = ({ value, label, tone = 'text-navy' }) => (
+  <div className="flex flex-col">
+    <span className={`text-2xl font-extrabold tabular-nums ${tone}`}>{value}</span>
+    <span className="text-xs font-semibold text-muted">{label}</span>
+  </div>
+);
 
 const Reminders = () => {
   const [chosen, setChosen] = useState(['weeklyReports', 'documents', 'marks']);
@@ -57,51 +64,87 @@ const Reminders = () => {
     }
   };
 
+  const done = batch ? batch.sent + batch.failed : 0;
+
   return (
-    <div className="page-container">
-      <div className="page-header">
-        <h1 className="page-title">Send reminders</h1>
+    <div className="page-container max-w-5xl">
+      <header>
+        <h1 className="page-title m-0">Mail &amp; reminders</h1>
         <p className="page-subtitle">Nothing is sent automatically. Choose who to remind, check the preview, then send.</p>
-      </div>
-      <div className="section-card">
-        <div className="section-card-body space-y-2">
-          {GROUPS.map(([key, label]) => (
-            <label key={key} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={chosen.includes(key)}
+      </header>
+
+      <fieldset className="m-0 p-0 border-0 grid grid-cols-1 md:grid-cols-3 gap-3">
+        <legend className="sr-only">Who to remind</legend>
+        {GROUPS.map(([key, title, detail]) => {
+          const on = chosen.includes(key);
+          return (
+            <label key={key}
+              className={`cursor-pointer rounded-card border-2 px-4 py-3.5 flex items-start gap-3 bg-white ${on ? 'border-accent-600' : 'border-line hover:border-slate-300'}`}
+            >
+              <input type="checkbox" className="mt-1 w-4 h-4 accent-accent-600" checked={on}
                 onChange={(e) => setChosen(e.target.checked ? [...chosen, key] : chosen.filter((g) => g !== key))} />
-              {label}
+              <span className="flex flex-col">
+                <span className="text-[15px] font-bold">{title}</span>
+                <span className="text-[13px] text-muted">{detail}</span>
+              </span>
             </label>
-          ))}
-        </div>
-      </div>
+          );
+        })}
+      </fieldset>
+
       {error && <div className="alert-error" role="alert">{error}</div>}
-      {preview && (
-        <div className="section-card">
-          <div className="section-card-body text-sm space-y-2">
-            <p><strong>{preview.willSendNow}</strong> will be emailed now
-              {preview.alreadyRemindedToday > 0 && `; ${preview.alreadyRemindedToday} were already reminded in the last 24 hours`}
-              {preview.deferred > 0 && `; ${preview.deferred} wait for tomorrow (daily limit ${preview.dailyLimit})`}
-              {preview.skippedNoEmail > 0 && `; ${preview.skippedNoEmail} have no email address`}.
-            </p>
-            {preview.sample.length > 0 && (
-              <ul className="list-disc ml-5">
-                {preview.sample.map((r) => <li key={r.email}>{r.name || r.email}: {r.items.join('; ')}</li>)}
+      {!chosen.length && <p className="m-0 text-sm text-muted">Choose at least one group to see who would be reminded.</p>}
+
+      {preview && chosen.length > 0 && (
+        <section aria-labelledby="preview-title" className="section-card px-6 py-5 flex flex-col gap-5">
+          <h2 id="preview-title" className="section-title m-0">Preview</h2>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <Figure value={preview.willSendNow} label="Emailed now" tone="text-accent-700" />
+            <Figure value={preview.alreadyRemindedToday} label="Reminded in the last 24 h" />
+            <Figure value={preview.deferred} label={`Wait for tomorrow (limit ${preview.dailyLimit} a day)`} tone={preview.deferred ? 'text-attention-800' : 'text-navy'} />
+            <Figure value={preview.skippedNoEmail} label="No email address" tone={preview.skippedNoEmail ? 'text-attention-800' : 'text-navy'} />
+          </div>
+
+          {preview.sample.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <p className="m-0 text-[13px] font-semibold text-muted">Some of the emails, and what each one lists</p>
+              <ul className="m-0 p-0 list-none border border-line rounded-xl divide-y divide-slate-100">
+                {preview.sample.map((r) => (
+                  <li key={r.email} className="px-4 py-2.5 flex flex-col">
+                    <span className="text-sm font-semibold">{r.name || r.email}</span>
+                    <span className="text-[13px] text-slate-600">{r.items.join(' · ')}</span>
+                  </li>
+                ))}
               </ul>
-            )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
+            <span className="text-[13px] text-muted">Each person gets one email listing everything they owe.</span>
             <button type="button" className="btn-primary" disabled={!preview.willSendNow || batch?.status === 'sending'} onClick={send}>
-              Send reminders
+              {preview.willSendNow ? `Send ${preview.willSendNow} reminder${preview.willSendNow === 1 ? '' : 's'}` : 'Nobody to remind'}
             </button>
           </div>
-        </div>
+        </section>
       )}
+
       {batch && (
-        <div className={batch.status === 'done' ? 'alert-success' : 'alert-info'} role="status">
-          {batch.status === 'done' ? 'Finished: ' : 'Sending… '}
-          {batch.sent} sent, {batch.failed} failed, of {batch.total}.
-          {batch.failures?.length > 0 && ` Failed: ${batch.failures
-            // "(all)" means the whole batch stopped (e.g. mail not set up), so the reason matters more than a list.
-            .map((f) => (f.email === '(all)' ? `every email (${f.error})` : f.email)).join(', ')}`}
-        </div>
+        <section className="section-card px-6 py-4 flex flex-col gap-2" role="status">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-[15px] font-bold">{batch.status === 'done' ? 'Finished' : 'Sending…'}</span>
+            <span className="text-[13px] text-muted">{batch.sent} sent, {batch.failed} failed, of {batch.total}</span>
+          </div>
+          <span className="h-2.5 rounded-full bg-line overflow-hidden" aria-hidden="true">
+            <span className={`block h-2.5 ${batch.failed ? 'bg-attention-600' : 'bg-green-700'}`} style={{ width: `${batch.total ? (done / batch.total) * 100 : 0}%` }} />
+          </span>
+          {batch.failures?.length > 0 && (
+            <p className="m-0 text-[13px] text-attention-800">
+              Failed: {batch.failures
+                // "(all)" means the whole batch stopped (e.g. mail not set up), so the reason matters more than a list.
+                .map((f) => (f.email === '(all)' ? `every email (${f.error})` : f.email)).join(', ')}
+            </p>
+          )}
+        </section>
       )}
     </div>
   );

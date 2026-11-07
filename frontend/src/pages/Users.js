@@ -39,10 +39,10 @@ const CreateUserForm = ({ years, onCreated }) => {
   };
 
   return (
-    <form className="section-card mb-6" onSubmit={submit}>
+    <form className="section-card" onSubmit={submit}>
       <div className="section-card-header">
-        <h2 className="section-title">Add an account</h2>
-        <p className="text-sm text-gray-500">Give each person their own login, so the audit log can tell who did what.</p>
+        <h2 className="section-title m-0">Add an office account</h2>
+        <p className="m-0 mt-1 text-[13px] text-muted">Give each person their own login, so the audit log can tell who did what.</p>
       </div>
       <div className="section-card-body grid gap-4 sm:grid-cols-2 lg:grid-cols-4 items-end">
         <div>
@@ -55,7 +55,7 @@ const CreateUserForm = ({ years, onCreated }) => {
           <input id="new-user-password" type="password" className="form-input" value={form.password} autoComplete="new-password" required
             aria-describedby="new-user-password-hint"
             onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          <p id="new-user-password-hint" className="mt-1 text-xs text-gray-500">At least 12 characters. Ask them to change it after signing in.</p>
+          <p id="new-user-password-hint" className="mt-1 text-xs text-muted">At least 12 characters. Ask them to change it after signing in.</p>
         </div>
         <div>
           <label htmlFor="new-user-role" className="form-label">Role</label>
@@ -75,7 +75,7 @@ const CreateUserForm = ({ years, onCreated }) => {
               </label>
             ))}
           </div>
-          <p className="mt-1 text-xs text-gray-500">None ticked = all years.</p>
+          <p className="mt-1 text-xs text-muted">None ticked = all years.</p>
         </fieldset>
         <div>
           <button type="submit" className="btn-primary" disabled={saving || !form.username || !form.password}>
@@ -128,8 +128,8 @@ const ProvisionPanel = ({ onDone }) => {
   return (
     <div className="section-card">
       <div className="section-card-header">
-        <h2 className="section-title">Accounts for students and evaluators</h2>
-        <p className="text-sm text-gray-500">For the selected academic year. Everyone must change the temporary password at first sign-in.</p>
+        <h2 className="section-title m-0">Accounts for students and examiners</h2>
+        <p className="m-0 mt-1 text-[13px] text-muted">For the selected academic year. Everyone must change the temporary password at first sign-in.</p>
       </div>
       <div className="section-card-body space-y-3">
         <div className="flex flex-wrap gap-2">
@@ -234,61 +234,93 @@ const Users = () => {
     if (password) run(user, () => resetUserPassword(user._id, password));
   };
 
+  const [panel, setPanel] = useState('');
+  const togglePanel = (name) => setPanel(panel === name ? '' : name);
+
   return (
     <div className="page-container">
-      <div className="page-header">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="page-title">Users</h1>
-          <p className="page-subtitle">Who can sign in to the portal, their role, and which academic years they can open.</p>
+          <h1 className="page-title m-0">Users</h1>
+          <p className="page-subtitle">Who can sign in, their role, and which academic years they can open.</p>
         </div>
-      </div>
+        <div className="flex flex-wrap gap-2.5">
+          <button type="button" className={panel === 'provision' ? 'btn-primary' : 'btn-secondary'} aria-expanded={panel === 'provision'}
+            onClick={() => togglePanel('provision')}
+          >
+            Student &amp; examiner accounts
+          </button>
+          <button type="button" className={panel === 'create' ? 'btn-primary' : 'btn-secondary'} aria-expanded={panel === 'create'}
+            onClick={() => togglePanel('create')}
+          >
+            Add an office account
+          </button>
+        </div>
+      </header>
 
-      <CreateUserForm years={years} onCreated={load} />
-      <ProvisionPanel onDone={load} />
+      {panel === 'create' && <CreateUserForm years={years} onCreated={() => { load(); setPanel(''); }} />}
+      {panel === 'provision' && <ProvisionPanel onDone={load} />}
 
-      <div className="flex flex-wrap gap-3 items-end mb-3">
-        <div>
-          <label htmlFor="users-filter" className="form-label">Show</label>
-          <select id="users-filter" className="form-select" value={roleFilter}
-            onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}>
-            {ROLE_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="users-search" className="form-label">Search username or name</label>
-          <input id="users-search" className="form-input" value={search}
-            onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-        </div>
-        {meta && <p className="text-sm text-gray-500">{meta.total} account(s)</p>}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Show">
+        {ROLE_FILTERS.map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={roleFilter === value} onClick={() => { setRoleFilter(value); setPage(1); }}
+            className={`h-9 px-3.5 rounded-full text-[13px] font-semibold border
+              ${roleFilter === value ? 'bg-navy text-white border-navy' : 'bg-white text-slate-700 border-slate-300 hover:border-accent-600'}`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {error && (
-        <div className="alert-error flex items-center justify-between gap-3 mb-4" role="alert">
+        <div className="alert-error flex items-center justify-between gap-3" role="alert">
           <span>{error}</span>
           {canRetry && <button type="button" className="btn-secondary" onClick={load}>Try again</button>}
         </div>
       )}
 
-      <div className="section-card">
-        <div className="section-card-body overflow-x-auto">
-          <table className="data-table">
+      <section className="section-card overflow-hidden">
+        <div className="px-5 py-4 border-b border-line flex flex-wrap items-center gap-3">
+          <label className="flex-[1_1_260px]">
+            <span className="sr-only">Search username or name</span>
+            <input type="search" className="form-input" placeholder="Search username or name" value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+          </label>
+          {meta && <span className="text-[13px] text-muted">{meta.total} account{meta.total === 1 ? '' : 's'}</span>}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="data-table min-w-[820px]">
             <thead>
-              <tr><th>Username</th><th>Role</th><th>Status</th><th>Years</th><th>Last sign-in</th><th aria-label="Actions" /></tr>
+              <tr><th>Account</th><th>Role</th><th>Status</th><th>Years</th><th>Last sign-in</th><th><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
               {!users && !error && <TableSkeleton rows={3} columns={6} />}
+              {users && users.length === 0 && (
+                <tr><td colSpan={6} className="py-10 text-center text-muted">No accounts match.</td></tr>
+              )}
               {users && users.map((user) => {
                 const isMe = user.username === me;
                 return (
                   <tr key={user._id}>
-                    <td>{user.username}{isMe && <span className="text-xs text-gray-500"> (you)</span>}</td>
+                    <td>
+                      <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-full bg-accent-100 text-blue-800 text-xs font-bold flex items-center justify-center shrink-0" aria-hidden="true">
+                          {String(user.name || user.username).slice(0, 2).toUpperCase()}
+                        </span>
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-semibold truncate">{user.username}{isMe && <span className="text-xs font-normal text-muted"> (you)</span>}</span>
+                          {user.name && <span className="text-xs text-muted truncate">{user.name}</span>}
+                        </div>
+                      </div>
+                    </td>
                     <td>
                       {['admin', 'staff'].includes(user.role) ? (
                         <>
                           <label className="sr-only" htmlFor={`role-${user._id}`}>Role for {user.username}</label>
-                          <select id={`role-${user._id}`} className="form-select" value={user.role}
+                          <select id={`role-${user._id}`} className="form-select h-9 w-40" value={user.role}
                             disabled={isMe || busyId === user._id}
-                            onChange={(e) => changeRole(user, e.target.value)}>
+                            onChange={(e) => changeRole(user, e.target.value)}
+                          >
                             <option value="staff">Staff</option>
                             <option value="admin">Administrator</option>
                           </select>
@@ -298,23 +330,28 @@ const Users = () => {
                       )}
                     </td>
                     <td>
-                      <span className={user.status === 'active' ? 'badge-green' : 'badge-red'}>
-                        {user.status === 'active' ? 'Active' : 'Disabled'}
-                      </span>
-                      {user.locked && <span className="badge-red ml-1">Locked out</span>}
+                      <div className="flex flex-wrap gap-1">
+                        <span className={user.status === 'active' ? 'badge-green' : 'badge-red'}>
+                          {user.status === 'active' ? 'Active' : 'Disabled'}
+                        </span>
+                        {user.locked && <span className="badge-red">Locked out</span>}
+                      </div>
                     </td>
                     <td>{yearsLabel(user.allowedYears)}</td>
-                    <td className="whitespace-nowrap">{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : 'Never'}</td>
-                    <td className="whitespace-nowrap">
-                      <button type="button" className="btn-secondary" disabled={busyId === user._id} onClick={() => resetPassword(user)}>
-                        Reset password
-                      </button>{' '}
-                      {!isMe && (
-                        <button type="button" className={user.status === 'active' ? 'btn-danger' : 'btn-secondary'}
-                          disabled={busyId === user._id} onClick={() => toggleStatus(user)}>
-                          {user.status === 'active' ? 'Disable' : 'Re-enable'}
+                    <td className="whitespace-nowrap">{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : <span className="text-muted">Never</span>}</td>
+                    <td className="whitespace-nowrap text-right">
+                      <div className="flex justify-end gap-3 text-[13px] font-semibold">
+                        <button type="button" className="text-accent-700 hover:underline disabled:opacity-50" disabled={busyId === user._id} onClick={() => resetPassword(user)}>
+                          Reset password
                         </button>
-                      )}
+                        {!isMe && (
+                          <button type="button" className={`hover:underline disabled:opacity-50 ${user.status === 'active' ? 'text-red-700' : 'text-accent-700'}`}
+                            disabled={busyId === user._id} onClick={() => toggleStatus(user)}
+                          >
+                            {user.status === 'active' ? 'Disable' : 'Re-enable'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -323,13 +360,15 @@ const Users = () => {
           </table>
         </div>
         {meta && meta.pages > 1 && (
-          <div className="section-card-body flex items-center gap-3">
-            <button type="button" className="btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-            <span className="text-sm">Page {meta.page} of {meta.pages}</span>
-            <button type="button" className="btn-secondary" disabled={page >= meta.pages} onClick={() => setPage(page + 1)}>Next</button>
-          </div>
+          <nav className="px-5 py-3 border-t border-line flex items-center justify-between gap-3" aria-label="Pages">
+            <span className="text-[13px] text-muted">Page {meta.page} of {meta.pages}</span>
+            <div className="flex gap-2">
+              <button type="button" className="btn-secondary h-9" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+              <button type="button" className="btn-secondary h-9" disabled={page >= meta.pages} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
+          </nav>
         )}
-      </div>
+      </section>
     </div>
   );
 };

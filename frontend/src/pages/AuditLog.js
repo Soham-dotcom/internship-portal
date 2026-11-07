@@ -72,15 +72,13 @@ const AuditLog = () => {
 
   return (
     <div className="page-container">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Audit Log</h1>
-          <p className="page-subtitle">Every change to this year&apos;s data: who, when, and the old and new values.</p>
-        </div>
-      </div>
+      <header>
+        <h1 className="page-title m-0">Audit log</h1>
+        <p className="page-subtitle">Every change to this year&apos;s data: who, when, and the old and new values.</p>
+      </header>
 
-      <form className="section-card mb-6" onSubmit={search}>
-        <div className="section-card-body grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end">
+      <form className="section-card px-5 py-4" onSubmit={search}>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end">
           <div>
             <label htmlFor="audit-action" className="form-label">Action</label>
             <select
@@ -110,54 +108,58 @@ const AuditLog = () => {
         </div>
       </form>
 
-      {error && <div className="alert-error mb-4">{error}</div>}
+      {error && <div className="alert-error">{error}</div>}
 
-      <div className="section-card">
-        <div className="section-card-body">
-          <p className="text-sm text-gray-500 mb-3">
-            {loading ? 'Loading...' : `${result.total} entr${result.total === 1 ? 'y' : 'ies'}`}
-          </p>
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr><th>When</th><th>User</th><th>Action</th><th>Result</th><th>Details</th></tr>
-              </thead>
-              <tbody>
-                {result.data.map((entry) => (
-                  <tr key={entry._id}>
-                    <td className="whitespace-nowrap">{new Date(entry.createdAt).toLocaleString()}</td>
-                    <td className="whitespace-nowrap">
-                      {entry.actorUsername}
-                      <span className="text-xs text-gray-400"> ({entry.actorRole})</span>
-                    </td>
-                    <td className="whitespace-nowrap">{entry.action}</td>
-                    <td>
-                      <span className={entry.success ? 'badge-green' : 'badge-red'}>
-                        {entry.success ? 'OK' : `Failed ${entry.statusCode}`}
-                      </span>
-                    </td>
-                    <td className="min-w-[16rem]">
-                      <div className="text-xs text-gray-700">{summarize(entry.details)}</div>
-                      {entry.details?.lockOverride && (
-                        <div className="text-xs text-amber-700">Locked data changed. Reason: {entry.details.lockOverride.reason}</div>
-                      )}
-                      <ChangeList changes={entry.details?.changes} showUid limit={5} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {result.pages > 1 && (
-            <div className="flex items-center justify-between mt-4 text-sm">
-              <button type="button" className="btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-              <span>Page {page} of {result.pages}</span>
-              <button type="button" className="btn-secondary" disabled={page >= result.pages} onClick={() => setPage(page + 1)}>Next</button>
-            </div>
-          )}
+      <section className="section-card overflow-hidden">
+        <div className="px-5 py-3 border-b border-line text-[13px] text-muted">
+          {loading ? 'Loading…' : `${result.total} entr${result.total === 1 ? 'y' : 'ies'}`}
         </div>
-      </div>
+        <div className="overflow-x-auto">
+          <table className="data-table min-w-[900px]">
+            <thead>
+              <tr><th>When</th><th>Who</th><th>Action</th><th>Result</th><th>Details</th></tr>
+            </thead>
+            <tbody>
+              {!loading && result.data.length === 0 && (
+                <tr><td colSpan={5} className="py-10 text-center text-muted">Nothing matches these filters.</td></tr>
+              )}
+              {result.data.map((entry) => (
+                <tr key={entry._id}>
+                  <td className="whitespace-nowrap tabular-nums text-[13px]">{new Date(entry.createdAt).toLocaleString()}</td>
+                  <td className="whitespace-nowrap">
+                    <div className="flex flex-col">
+                      <span className="font-semibold">{entry.actorUsername}</span>
+                      <span className="text-xs text-muted">{entry.actorRole}</span>
+                    </div>
+                  </td>
+                  <td className="whitespace-nowrap"><code className="text-[12px] bg-slate-100 rounded px-1.5 py-0.5">{entry.action}</code></td>
+                  <td>
+                    <span className={entry.success ? 'badge-green' : 'badge-red'}>
+                      {entry.success ? 'OK' : `Failed ${entry.statusCode}`}
+                    </span>
+                  </td>
+                  <td className="min-w-[16rem]">
+                    <div className="text-xs text-slate-700">{summarize(entry.details)}</div>
+                    {entry.details?.lockOverride && (
+                      <div className="text-xs text-attention-800">Locked data changed. Reason: {entry.details.lockOverride.reason}</div>
+                    )}
+                    <ChangeList changes={entry.details?.changes} showUid limit={5} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {result.pages > 1 && (
+          <nav className="px-5 py-3 border-t border-line flex items-center justify-between gap-3" aria-label="Pages">
+            <span className="text-[13px] text-muted">Page {page} of {result.pages}</span>
+            <div className="flex gap-2">
+              <button type="button" className="btn-secondary h-9" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+              <button type="button" className="btn-secondary h-9" disabled={page >= result.pages} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
+          </nav>
+        )}
+      </section>
     </div>
   );
 };
