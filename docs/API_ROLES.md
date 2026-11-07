@@ -386,7 +386,7 @@ who doesn't have one yet: students get username = UID, evaluators username = ema
     "overdueWeeklyReports":    { "total": 37, "items": [{ "uid", "name", "email", "branch", "weeks": [2, 3] }] },
     "overdueDocuments":        { "total": 12, "items": [{ "uid", "name", "email", "branch", "documents": ["Final report"] }] } } }
 ```
-Lists show up to 100 items; `total` is the full count. "Overdue" means the office's deadline has passed
+Lists show up to 100 items; `total` is the full count. `?full=1` returns every item (the Students page uses it for its filters). "Overdue" means the office's deadline has passed
 and the item is still missing (or was sent back); without deadlines, nothing is overdue. Reminders
 are sent from exactly these lists.
 

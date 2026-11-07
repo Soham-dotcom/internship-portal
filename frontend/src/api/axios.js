@@ -157,7 +157,7 @@ export const getResultSheet = (branch) => axiosInstance.get('/results', { params
 export const downloadResultSheet = (branch) => axiosInstance.get('/results/export', { params: branch ? { branch } : {}, responseType: 'blob' });
 export const publishResults = (published) => axiosInstance.post('/year-settings/publish-results', { published });
 export const saveDeadlines = (deadlines) => axiosInstance.put('/year-settings/deadlines', { deadlines });
-export const getCycleDashboard = () => axiosInstance.get('/dashboard');
+export const getCycleDashboard = (params) => axiosInstance.get('/dashboard', { params });
 export const previewReminders = (groups) => axiosInstance.get('/reminders/preview', { params: { groups: groups.join(',') } });
 export const sendReminders = (groups) => axiosInstance.post('/reminders/send', { groups });
 export const getReminderBatch = (id) => axiosInstance.get(`/reminders/batches/${id}`);
@@ -330,7 +330,7 @@ export const generateGroups = (data) => {
 };
 
 export const getGroups = () => {
-  return axiosInstance.get('/groups');
+  return axiosInstance.get('/groups/list');
 };
 
 export const getGroupById = (id) => {

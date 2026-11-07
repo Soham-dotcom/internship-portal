@@ -40,8 +40,8 @@ const app = (() => {
   a.use(errorHandler);
   return a;
 })();
-const get = (id, url) => request(app).get(url)
-  .set({ Authorization: `Bearer ${jwt.sign({ sub: id, year: '2026', tv: 0 }, process.env.JWT_SECRET)}` });
+const get = (id, url, year = '2026') => request(app).get(url)
+  .set({ Authorization: `Bearer ${jwt.sign({ sub: id, year, tv: 0 }, process.env.JWT_SECRET)}` });
 
 const LINK = 'https://drive.google.com/file/d/x/view';
 let mongo;
@@ -118,6 +118,15 @@ describe('GET /api/dashboard', () => {
       ['Group 2', 'lead@company.com', ['external_marks', 'external_viva_marks']],
     ]));
     expect(pending.some(([, email]) => email === 'prof@spit.ac.in')).toBe(false);
+  });
+
+  it('caps each list at 100, unless the Students page asks for all with ?full=1', async () => {
+    const Internship = getInternshipModel(getYearDb('2025'));
+    await Internship.insertMany(Array.from({ length: 101 }, (_, i) => ({ uid: `2021${String(i).padStart(6, '0')}`, name: `S${i}` })));
+    const capped = (await get('staff1', '/api/dashboard', '2025')).body.data.attention.studentsWithoutGroup;
+    expect([capped.total, capped.items.length]).toEqual([101, 100]);
+    const full = (await get('staff1', '/api/dashboard?full=1', '2025')).body.data.attention.studentsWithoutGroup;
+    expect([full.total, full.items.length]).toEqual([101, 101]);
   });
 
   it('is for the office only', async () => {
