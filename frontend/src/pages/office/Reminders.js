@@ -100,7 +100,7 @@ const Reminders = () => {
           <h2 id="preview-title" className="section-title m-0">Preview</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <Figure value={preview.willSendNow} label="Emailed now" tone="text-accent-700" />
-            <Figure value={preview.alreadyRemindedToday} label="Reminded in the last 24 h" />
+            <Figure value={preview.alreadyRemindedToday} label="Already reminded in the last 24 hours" />
             <Figure value={preview.deferred} label={`Wait for tomorrow (limit ${preview.dailyLimit} a day)`} tone={preview.deferred ? 'text-attention-800' : 'text-navy'} />
             <Figure value={preview.skippedNoEmail} label="No email address" tone={preview.skippedNoEmail ? 'text-attention-800' : 'text-navy'} />
           </div>

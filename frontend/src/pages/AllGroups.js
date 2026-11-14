@@ -163,9 +163,9 @@ const AllGroups = () => {
 
   const handleUnassignGroup = async (group) => {
     if (!await confirmDialog({
-      title: `Unassign ${group.groupName}?`,
+      title: `Break up ${group.groupName}?`,
       message: `All ${group.studentCount} students go back to the unassigned pool and the empty group is removed. Their marks are not affected.`,
-      confirmLabel: 'Unassign',
+      confirmLabel: 'Break up',
       danger: true,
     })) return;
     try {
@@ -180,9 +180,9 @@ const AllGroups = () => {
   const handleUnassignAllGroups = async () => {
     const totalStudents = groups.reduce((sum, g) => sum + g.studentCount, 0);
     if (!await confirmDialog({
-      title: 'Unassign every group?',
+      title: 'Break up every group?',
       message: `All ${totalStudents} students in all ${groups.length} groups go back to the unassigned pool, and the groups are removed. Marks are not affected.`,
-      confirmLabel: 'Unassign all',
+      confirmLabel: 'Break up all groups',
       danger: true,
     })) return;
     try {
@@ -664,7 +664,7 @@ const AllGroups = () => {
       const res = await saveMailDraft({ subject: draftForm.subject, body: draftForm.body, evaluationLink: draftForm.evaluationLink });
       console.log('[API] saveMailDraft() response', res?.data);
       if (res.data.success) {
-        setMessage({ type: 'success', text: 'Mail draft saved successfully' });
+        setMessage({ type: 'success', text: 'Email template saved.' });
         closeDraftModal();
       } else {
         const msg = res.data.message || 'Error saving mail draft';
@@ -720,10 +720,10 @@ const AllGroups = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="page-title m-0">Groups &amp; examiners</h1>
-          <p className="page-subtitle">Give every group an industry evaluator and a faculty examiner, then mail them their group.</p>
+          <p className="page-subtitle">Give every group an industry evaluator and a faculty examiner, then email each of them their group roster.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <button type="button" onClick={openDraftModal} className="btn-secondary">Mail draft</button>
+          <button type="button" onClick={openDraftModal} className="btn-secondary">Email template</button>
           {groups.length > 0 && (
             <>
               <button type="button" onClick={handleExportAll} className="btn-secondary">Export all</button>
@@ -732,7 +732,7 @@ const AllGroups = () => {
                 <div className="absolute right-0 z-20 mt-2 w-64 bg-white border border-line rounded-xl shadow-lg p-1.5 flex flex-col">
                   <MenuItem onClick={handleAllocateExternalMentorsToAll}>Give every group an industry evaluator</MenuItem>
                   <MenuItem onClick={handleAllocateInternalMentorsToAll}>Give every group a faculty examiner</MenuItem>
-                  <MenuItem onClick={handleSyncMentors}>Repair examiner "assigned" flags</MenuItem>
+                  <MenuItem onClick={handleSyncMentors}>Recheck which examiners are free</MenuItem>
                   <MenuItem onClick={fetchGroups}>Reload</MenuItem>
                   <hr className="my-1 border-line" />
                   <MenuItem danger onClick={handleUnassignAllGroups}>Break up all groups</MenuItem>
@@ -849,12 +849,12 @@ const AllGroups = () => {
         <div className="fixed inset-0 bg-navy/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
           <div className="bg-white rounded-card border border-line shadow-xl w-full max-w-md">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <h2 className="section-title m-0">Edit Group</h2>
+              <h2 className="section-title m-0">Edit group</h2>
               <button onClick={handleCloseEditModal} aria-label="Close" className="text-muted hover:text-ink text-xl leading-none">&times;</button>
             </div>
             <div className="px-6 py-5 space-y-4">
               <div>
-                <label className="form-label">Group Name <span className="text-red-500">*</span></label>
+                <label className="form-label">Group name <span className="text-red-500">*</span></label>
                 <input
                   type="text"
                   value={editFormData.name}
@@ -864,26 +864,26 @@ const AllGroups = () => {
                 />
               </div>
               <div>
-                <label className="form-label">External Evaluator (Industry)</label>
+                <label className="form-label">Industry evaluator</label>
                 <select
                   value={editFormData.externalMentor || ''}
                   onChange={(e) => setEditFormData({ ...editFormData, externalMentor: e.target.value })}
                   className="form-select"
                 >
-                  <option value="">— No External Evaluator —</option>
+                  <option value="">None</option>
                   {availableExternalMentors.map((mentor) => (
                     <option key={mentor._id} value={mentor._id}>{mentor.name} ({mentor.company})</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="form-label">Internal Examiner (Faculty)</label>
+                <label className="form-label">Faculty examiner</label>
                 <select
                   value={editFormData.internalMentor || ''}
                   onChange={(e) => setEditFormData({ ...editFormData, internalMentor: e.target.value })}
                   className="form-select"
                 >
-                  <option value="">— No Internal Examiner —</option>
+                  <option value="">None</option>
                   {availableInternalMentors.map((mentor) => (
                     <option key={mentor._id} value={mentor._id}>{mentor.name} ({mentor.department || 'Faculty'})</option>
                   ))}
@@ -922,25 +922,25 @@ const AllGroups = () => {
               </div>
 
               <div>
-                <label className="form-label">Evaluator Type</label>
+                <label className="form-label">Examiner type</label>
                 <select
                   value={assignMentorType}
                   onChange={(e) => handleAssignMentorTypeChange(e.target.value)}
                   className="form-select"
                 >
-                  <option value="external">External Evaluator</option>
-                  <option value="internal">Internal Examiner</option>
+                  <option value="external">Industry evaluator</option>
+                  <option value="internal">Faculty examiner</option>
                 </select>
               </div>
 
               <div>
-                <label className="form-label">Select Evaluator <span className="text-red-500">*</span></label>
+                <label className="form-label">Choose an examiner <span className="text-red-500">*</span></label>
                 <select
                   value={selectedMentorId}
                   onChange={(e) => setSelectedMentorId(e.target.value)}
                   className="form-select"
                 >
-                  <option value="">— Select an evaluator —</option>
+                  <option value="">Choose an examiner</option>
                   {selectableMentorsForAssign.map((mentor) => (
                     <option key={mentor._id} value={mentor._id}>
                       {mentor.name} ({mentor.email})
@@ -948,7 +948,7 @@ const AllGroups = () => {
                   ))}
                 </select>
                 {selectableMentorsForAssign.length === 0 && (
-                  <p className="mt-1 text-xs text-gray-500">No evaluators available.</p>
+                  <p className="mt-1 text-xs text-gray-500">No examiners of this type are free. Each examiner can have only one group.</p>
                 )}
               </div>
 
@@ -982,7 +982,7 @@ const AllGroups = () => {
         <div className="fixed inset-0 bg-navy/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
           <div className="bg-white rounded-card border border-line shadow-xl w-full max-w-lg">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <h2 className="section-title m-0">Edit Mail Draft</h2>
+              <h2 className="section-title m-0">Email template</h2>
               <button onClick={closeDraftModal} aria-label="Close" className="text-muted hover:text-ink text-xl leading-none">&times;</button>
             </div>
             <div className="px-6 py-5 space-y-4">
@@ -1022,7 +1022,7 @@ const AllGroups = () => {
                       </p>
                   </div>
                   <div>
-                    <label className="form-label">Evaluation Sheet Link (Google Sheets/Docs)</label>
+                    <label className="form-label">Evaluation sheet link (Google Sheets or Docs)</label>
                     <input
                       type="url"
                       value={draftForm.evaluationLink}
@@ -1030,7 +1030,7 @@ const AllGroups = () => {
                       className="form-input"
                       placeholder="https://docs.google.com/.."
                     />
-                    <p className="mt-1 text-xs text-gray-500">Optional. Clickable link will be inserted into the sent email.</p>
+                    <p className="mt-1 text-xs text-gray-500">Optional. This link is added to every email sent to examiners.</p>
                   </div>
                 </>
               )}
@@ -1050,7 +1050,7 @@ const AllGroups = () => {
         <div className="fixed inset-0 bg-navy/50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true">
           <div className="bg-white rounded-card border border-line shadow-xl w-full max-w-md">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <h2 className="section-title m-0">Send Mail</h2>
+              <h2 className="section-title m-0">Email the group roster</h2>
               <button onClick={closeSendMailModal} aria-label="Close" className="text-muted hover:text-ink text-xl leading-none">&times;</button>
             </div>
 
@@ -1065,14 +1065,14 @@ const AllGroups = () => {
               </div>
 
               <div>
-                <label className="form-label">Send To</label>
+                <label className="form-label">Send to</label>
                 <select
                   value={mailRecipientType}
                   onChange={(e) => setMailRecipientType(e.target.value)}
                   className="form-select"
                 >
-                  <option value="external">External Evaluator</option>
-                  <option value="internal">Internal Examiner</option>
+                  <option value="external">Industry evaluator</option>
+                  <option value="internal">Faculty examiner</option>
                 </select>
                 <p className="mt-1 text-xs text-gray-500">
                   External: {mailGroup.externalMentor?.email || '—'} | Internal: {mailGroup.internalMentor?.email || '—'}
@@ -1080,7 +1080,7 @@ const AllGroups = () => {
               </div>
 
               <div>
-                <label className="form-label">Sender Email</label>
+                <label className="form-label">Send from</label>
                 {loadingSenderEmails ? (
                   <div className="flex items-center gap-2 text-sm text-gray-500">
                     <div className="loading-spinner" style={{ width: '18px', height: '18px' }}></div>
@@ -1101,12 +1101,12 @@ const AllGroups = () => {
                     }}
                     className="form-select"
                   >
-                    <option value="">— Select sender email —</option>
+                    <option value="">Choose a sender address</option>
                     {senderEmails.map(s => (
                       <option key={s._id} value={s._id}>{s.email}</option>
                     ))}
                     {/* Storing mail credentials is admin only (enforced server-side too). */}
-                    {isAdmin() && <option value="__add__">+ Add New Sender Email</option>}
+                    {isAdmin() && <option value="__add__">+ Add a sender address</option>}
                   </select>
                 )}
               </div>
@@ -1115,7 +1115,7 @@ const AllGroups = () => {
                 <div className="section-card" style={{ marginBottom: 0 }}>
                   <div className="section-card-body space-y-3">
                     <div>
-                      <label className="form-label">New Sender Email <span className="text-red-500">*</span></label>
+                      <label className="form-label">New sender address <span className="text-red-500">*</span></label>
                       <input
                         type="email"
                         value={newSenderForm.email}
@@ -1133,7 +1133,7 @@ const AllGroups = () => {
                         className="form-input"
                         placeholder="App password / SMTP password"
                       />
-                      <p className="mt-1 text-xs text-gray-500">Password is encrypted before storing.</p>
+                      <p className="mt-1 text-xs text-gray-500">Use a Gmail app password. It is stored encrypted.</p>
                     </div>
                     <button
                       onClick={handleAddSenderEmail}
@@ -1147,7 +1147,7 @@ const AllGroups = () => {
                 </div>
               )}
               <div>
-                <label className="form-label">Evaluation Sheet Link (editable before send)</label>
+                <label className="form-label">Evaluation sheet link</label>
                 <input
                   type="url"
                   value={mailEvaluationLink}
@@ -1155,7 +1155,7 @@ const AllGroups = () => {
                   className="form-input"
                   placeholder="https://docs.google.com/..."
                 />
-                <p className="mt-1 text-xs text-gray-500">This link will be inserted into the email you send to the evaluator. You can edit it here before sending.</p>
+                <p className="mt-1 text-xs text-gray-500">Included in this email. You can change it for this email only.</p>
               </div>
             </div>
 

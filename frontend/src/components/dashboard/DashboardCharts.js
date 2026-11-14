@@ -27,7 +27,7 @@ export const WeeklyReportsChart = ({ weeks, students }) => {
   }));
   const summary = data.map((d) => `${d.week} ${d.percent}%`).join(', ');
   return (
-    <ChartCard id="weekly-chart" title="Weekly reports submitted" note={`of ${students} students`}>
+    <ChartCard id="weekly-chart" title="Weekly report submission rate" note={`% of all ${students} students who submitted each week`}>
       <div role="img" aria-label={`Share of students who submitted each weekly report: ${summary}`} className="h-56">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
@@ -54,7 +54,7 @@ export const BranchDonut = ({ branches }) => {
   const data = branches.filter((b) => b.count > 0).map((b) => ({ name: b.branch || 'Not set', value: b.count }));
   const total = data.reduce((sum, d) => sum + d.value, 0);
   return (
-    <ChartCard id="branch-chart" title="Students by branch">
+    <ChartCard id="branch-chart" title="Students by branch" note="all students this academic year">
       <div className="flex flex-wrap items-center gap-6">
         <div
           className="relative w-44 h-44 shrink-0"
@@ -113,7 +113,12 @@ export const RankedBars = ({ id, title, note, items, color = 'bg-accent-600' }) 
   );
 };
 
-/** Top companies on the dashboard. */
+/** Companies ranked by how many of this year's students intern there. */
 export const TopCompanies = ({ companies, limit = 6 }) => (
-  <RankedBars id="company-chart" title="Top hiring companies" items={companies.slice(0, limit).map((c) => ({ label: c._id, count: c.count }))} />
+  <RankedBars
+    id="company-chart"
+    title="Companies by number of interns"
+    note={`students per company, top ${limit}`}
+    items={companies.slice(0, limit).map((c) => ({ label: c.companyName || c._id, count: c.count }))}
+  />
 );

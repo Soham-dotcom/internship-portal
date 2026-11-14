@@ -2,6 +2,23 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-11-15: Wording review for external examiners, and two analytics fixes
+
+**Changed:** every chart and table now says what it counts, how it is ranked and how many are
+shown (e.g. "Companies by number of interns: students per company, top 10"; "Weekly report
+submission rate: % of all students who submitted each week"). Examiner-facing text on sign-in and
+"My groups" was rewritten to be plain and exact (statuses, "out of 100", what submitting means).
+Labels were made sentence case and terms consistent: industry evaluator, faculty examiner, break up.
+
+**Bugs found and fixed (test first, `__tests__/analytics.integration.test.js`):**
+- The "industry evaluators" chart was always empty: its lookup joined groups on a field named
+  `mentor`, but groups store `externalMentor`.
+- Company names in the branch-per-company table and the dashboard showed the internal matching key
+  ("acme analytics"); the API now also returns the name as written in the sheet.
+
+**Tested:** backend 438 tests (46 suites), frontend 20, clean build; checked in the browser on the
+local copy.
+
 ## 2026-11-03 → 11-07: The UI rebuild ("SPIT Navy" design)
 
 **Built** (branch `feature/role-access`, not pushed): every main page rebuilt from the approved

@@ -87,13 +87,13 @@ const DashboardBody = ({ data }) => {
   const toReview = queues.changeRequests + queues.documentsToReview;
 
   const attentionItems = [
-    { count: attention.studentsWithoutGroup.total, one: 'student', text: 'without a group', hint: 'Imported after groups were made', action: 'Assign', to: '/groups' },
+    { count: attention.studentsWithoutGroup.total, one: 'student', text: 'not in a group', hint: 'Need an evaluation group', action: 'Assign', to: '/groups' },
     { count: missingExaminer, one: 'group', text: 'missing an examiner', hint: attention.groupsWithoutEvaluators.items.slice(0, 3).map((g) => g.name).join(', '), action: 'Assign', to: '/all-groups' },
-    { count: attention.marksNotSubmitted.total, one: 'examiner', text: 'yet to submit marks', hint: 'Per group and component', action: 'Remind', to: '/reminders' },
-    { count: attention.overdueWeeklyReports.total, one: 'student', text: 'behind on weekly reports', hint: 'Past the due date', action: 'Remind', to: '/reminders' },
-    { count: attention.overdueDocuments.total, one: 'student', text: 'with overdue documents', hint: 'Missing or sent back', action: 'Remind', to: '/reminders' },
-    { count: queues.changeRequests, one: 'correction', text: 'to review', hint: 'Dates and titles changed by students', action: 'Review', to: '/change-requests' },
-    { count: queues.documentsToReview, one: 'document', text: 'to verify', hint: 'Links submitted by students', action: 'Review', to: '/document-review' },
+    { count: attention.marksNotSubmitted.total, one: 'examiner', text: 'yet to submit marks', hint: 'At least one group still open', action: 'Remind', to: '/reminders' },
+    { count: attention.overdueWeeklyReports.total, one: 'student', text: 'with overdue weekly reports', hint: 'Due date has passed', action: 'Remind', to: '/reminders' },
+    { count: attention.overdueDocuments.total, one: 'student', text: 'with overdue documents', hint: 'Not submitted, or sent back', action: 'Remind', to: '/reminders' },
+    { count: queues.changeRequests, one: 'correction request', text: 'to review', hint: 'Students asking to change their details', action: 'Review', to: '/change-requests' },
+    { count: queues.documentsToReview, one: 'document', text: 'to verify', hint: 'Document links submitted by students', action: 'Review', to: '/document-review' },
   ].filter((item) => item.count > 0);
 
   return (
@@ -125,13 +125,13 @@ const DashboardBody = ({ data }) => {
           <Link to="/cycle" className="text-[13px] font-semibold no-underline">See who is in each stage</Link>
         </div>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2.5">
-          <Stage step={1} label="Imported" value={stages.students} status={{ text: 'Done', tone: 'done' }} />
-          <Stage step={2} label="Grouped" value={stages.grouped} status={stageStatus(stages.grouped, stages.students, 'student')} />
-          <Stage step={3} label="Examiners" value={`${stages.groupsWithBothEvaluators} / ${stages.groups}`} status={stageStatus(stages.groupsWithBothEvaluators, stages.groups, 'group')} />
-          <Stage step={4} label="Rosters mailed" value={`${stages.groupsMailed} / ${stages.groups}`} status={stageStatus(stages.groupsMailed, stages.groups, 'group')} />
-          <Stage step={5} label="Marks in" value={`${marksMin} / ${stages.groups}`} status={stageStatus(marksMin, stages.groups, 'group')} tone="later" />
-          <Stage step={6} label="Published" value={stages.resultsPublished ? 'Yes' : 'Not yet'}
-            status={stages.resultsPublished ? { text: 'Students can see results', tone: 'done' } : { text: 'After marks are locked' }} tone="later" />
+          <Stage step={1} label="Students imported" value={stages.students} status={{ text: 'Done', tone: 'done' }} />
+          <Stage step={2} label="Students in groups" value={stages.grouped} status={stageStatus(stages.grouped, stages.students, 'student')} />
+          <Stage step={3} label="Groups with both examiners" value={`${stages.groupsWithBothEvaluators} / ${stages.groups}`} status={stageStatus(stages.groupsWithBothEvaluators, stages.groups, 'group')} />
+          <Stage step={4} label="Rosters emailed" value={`${stages.groupsMailed} / ${stages.groups}`} status={stageStatus(stages.groupsMailed, stages.groups, 'group')} />
+          <Stage step={5} label="Groups with all marks" value={`${marksMin} / ${stages.groups}`} status={stageStatus(marksMin, stages.groups, 'group')} tone="later" />
+          <Stage step={6} label="Results published" value={stages.resultsPublished ? 'Yes' : 'Not yet'}
+            status={stages.resultsPublished ? { text: 'Students can see results', tone: 'done' } : { text: 'Publish once all marks are in' }} tone="later" />
         </div>
       </section>
 

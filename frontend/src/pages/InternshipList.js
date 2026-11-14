@@ -20,7 +20,7 @@ const PAGE_SIZE = 25;
 const CHIPS = [
   { key: 'all', label: 'All' },
   { key: 'noGroup', label: 'No group' },
-  { key: 'reportsBehind', label: 'Reports behind' },
+  { key: 'reportsBehind', label: 'Overdue reports' },
   { key: 'documentsOverdue', label: 'Documents overdue' },
   { key: 'toReview', label: 'Documents to review' },
 ];
@@ -29,7 +29,7 @@ const hasDocumentToReview = (s) => Object.values(s.documents || {}).some((d) => 
 
 // One status per student, the most urgent first.
 const statusOf = (s, sets) => {
-  if (sets.reportsBehind.has(s.uid)) return ['badge-orange', 'Reports behind'];
+  if (sets.reportsBehind.has(s.uid)) return ['badge-orange', 'Overdue reports'];
   if (sets.documentsOverdue.has(s.uid)) return ['badge-orange', 'Documents overdue'];
   if (sets.noGroup.has(s.uid)) return ['badge-gray', 'No group'];
   if (hasDocumentToReview(s)) return ['badge-blue', 'To review'];

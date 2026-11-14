@@ -127,23 +127,23 @@ const CompanyAnalytics = () => {
     <div className="page-container">
       <header>
         <h1 className="page-title m-0">Analytics</h1>
-        <p className="page-subtitle">Where this year&apos;s students are interning, by company, branch and kind of role.</p>
+        <p className="page-subtitle">Internships in the selected academic year, by company, branch and type of role. Each student is counted once.</p>
       </header>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Kpi label="Companies" value={totalCompanies} />
-        <Kpi label="Students" value={students} />
-        <Kpi label="Top company" value={topCompany?.companyName || topCompany?._id || '–'} hint={`${topCompany?.count ?? 0} students`} small />
-        <Kpi label="Technical roles" value={classified ? `${techShare}%` : '–'} hint={classified ? `of ${classified} classified roles` : 'No roles classified yet'} />
+        <Kpi label="Companies" value={totalCompanies} hint="with at least one intern" />
+        <Kpi label="Students" value={students} hint="in this academic year" />
+        <Kpi label="Company with the most interns" value={topCompany?.companyName || topCompany?._id || '–'} hint={`${topCompany?.count ?? 0} students`} small />
+        <Kpi label="Students in technical roles" value={classified ? `${techShare}%` : '–'} hint={classified ? `of ${classified} students with a role type recorded` : 'No role types recorded yet'} />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-        <RankedBars id="companies-chart" title="Top hiring companies" note="students" items={ranked(companies)} />
+        <RankedBars id="companies-chart" title="Companies by number of interns" note="students per company, top 10" items={ranked(companies)} />
         <BranchDonut branches={branches.map((b) => ({ branch: b._id, count: b.count }))} />
       </div>
 
       {classified > 0 && (
-        <ChartCard id="tech-split" title="Technical and non-technical roles" note={`${classified} students`}>
+        <ChartCard id="tech-split" title="Technical vs non-technical roles" note={`${classified} students, by the role type in the placement sheet`}>
           <div className="flex h-4 rounded-full overflow-hidden bg-slate-100" role="img"
             aria-label={`Technical ${tech}, non-technical ${nonTech}`}
           >
@@ -159,23 +159,23 @@ const CompanyAnalytics = () => {
 
       {(techPositions.length > 0 || nonTechPositions.length > 0) && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-          {techPositions.length > 0 && <RankedBars id="tech-roles" title="Top technical roles" items={ranked(techPositions)} />}
-          {nonTechPositions.length > 0 && <RankedBars id="nontech-roles" title="Top non-technical roles" items={ranked(nonTechPositions)} color="bg-attention-600" />}
+          {techPositions.length > 0 && <RankedBars id="tech-roles" title="Most common technical roles" note="students per job title, top 10" items={ranked(techPositions)} />}
+          {nonTechPositions.length > 0 && <RankedBars id="nontech-roles" title="Most common non-technical roles" note="students per job title, top 10" items={ranked(nonTechPositions)} color="bg-attention-600" />}
         </div>
       )}
 
       {mentors.length > 0 && (
-        <RankedBars id="mentor-chart" title="Students per company mentor" note="top 10, from the placement sheet" items={ranked(mentors.slice(0, 10))} color="bg-navy" />
+        <RankedBars id="mentor-chart" title="Industry evaluators by students assigned" note="students in their evaluation groups, top 10" items={ranked(mentors.slice(0, 10))} color="bg-navy" />
       )}
 
       <section aria-labelledby="lookup-title" className="section-card px-6 py-5 flex flex-col gap-4">
         <div>
           <h2 id="lookup-title" className="section-title m-0">Look up a company</h2>
-          <p className="m-0 mt-1 text-[13px] text-muted">See its students, roles and branches.</p>
+          <p className="m-0 mt-1 text-[13px] text-muted">Search for a company to see its interns, their roles and branches.</p>
         </div>
         <div className="relative max-w-md">
           <label className="sr-only" htmlFor="company-search">Company name</label>
-          <input id="company-search" type="search" placeholder="Type at least 2 letters" value={searchQuery}
+          <input id="company-search" type="search" placeholder="Type a company name (at least 2 letters)" value={searchQuery}
             onChange={(e) => handleSearch(e.target.value)} className="form-input" autoComplete="off" />
           {searchResults.length > 0 && (
             <ul className="absolute z-10 w-full m-0 p-1.5 list-none bg-white border border-line rounded-xl shadow-lg mt-1 max-h-60 overflow-y-auto">
@@ -204,9 +204,9 @@ const CompanyAnalytics = () => {
             </div>
             <div className="grid grid-cols-3 border-b border-line">
               {[
-                ['Students', selectedCompany.details.totalStudents],
-                ['Different roles', selectedCompany.roles?.length ?? 0],
-                ['Years hiring', selectedCompany.yearlyPlacements?.length ?? 0],
+                ['Interns', selectedCompany.details.totalStudents],
+                ['Distinct role titles', selectedCompany.roles?.length ?? 0],
+                ['Branches', new Set(selectedCompany.students.map((s) => s.branch).filter(Boolean)).size],
               ].map(([label, value]) => (
                 <div key={label} className="px-5 py-3 border-r border-line last:border-r-0">
                   <p className="m-0 text-xs font-semibold text-muted">{label}</p>
@@ -216,7 +216,7 @@ const CompanyAnalytics = () => {
             </div>
             <div className="overflow-x-auto">
               <table className="data-table">
-                <thead><tr><th>Student</th><th>Branch</th><th>Role</th></tr></thead>
+                <thead><tr><th>Student</th><th>Branch</th><th>Role title</th></tr></thead>
                 <tbody>
                   {selectedCompany.students.map((student) => (
                     <tr key={student.uid}>
@@ -240,16 +240,16 @@ const CompanyAnalytics = () => {
       {companyBranches.length > 0 && (
         <section aria-labelledby="matrix-title" className="section-card overflow-hidden">
           <div className="px-6 py-4 border-b border-line flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="matrix-title" className="section-title m-0">Branches at each company</h2>
-            <span className="text-xs text-muted">{companyBranches.length} companies</span>
+            <h2 id="matrix-title" className="section-title m-0">Interns per branch at each company</h2>
+            <span className="text-xs text-muted">{companyBranches.length} companies, most interns first</span>
           </div>
           <div className="overflow-x-auto">
             <table className="data-table">
-              <thead><tr><th>Company</th><th>Branches</th><th className="text-right">Students</th></tr></thead>
+              <thead><tr><th>Company</th><th>Interns by branch</th><th className="text-right">Total interns</th></tr></thead>
               <tbody>
                 {paginatedCompanyBranches.map((company) => (
                   <tr key={company._id}>
-                    <td className="font-semibold">{company._id}</td>
+                    <td className="font-semibold">{company.companyName || company._id}</td>
                     <td>
                       <div className="flex flex-wrap gap-1.5">
                         {company.branches.map((b) => (

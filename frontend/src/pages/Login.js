@@ -16,15 +16,15 @@ const REASON_MESSAGES = {
 const ROLE_TABS = [
   {
     key: 'office', label: 'Office', userLabel: 'Username', hint: 'e.g. office-admin',
-    help: 'Office staff: pick a year to work in, or leave it on the most recent.',
+    help: 'Office staff: choose the academic year to work in, or leave it on the latest year.',
   },
   {
     key: 'student', label: 'Student', userLabel: 'UID', hint: 'e.g. 2022300001',
-    help: 'First time here? Use the temporary password from the office; you will choose your own right after.',
+    help: 'First time here? Sign in with the temporary password from the office, then choose your own.',
   },
   {
     key: 'examiner', label: 'Examiner', userLabel: 'Email address', hint: 'name@company.com',
-    help: 'Faculty examiners and industry evaluators sign in with the email the office has on file.',
+    help: 'Faculty examiners and industry evaluators: sign in with the email address the office has on file. First time here? Use the temporary password from the office, then choose your own.',
   },
 ];
 
@@ -203,7 +203,7 @@ const Login = () => {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 12 characters"
+                  placeholder="Your password"
                   className="form-input"
                   autoComplete="current-password"
                   required
@@ -214,7 +214,7 @@ const Login = () => {
                 <div>
                   <label htmlFor="login-year" className="form-label">Academic year</label>
                   <select id="login-year" value={year} onChange={(e) => setYear(e.target.value)} className="form-select">
-                    <option value="">Most recent (automatic)</option>
+                    <option value="">Latest year (default)</option>
                     {years.map((item) => (
                       <option key={item} value={item}>{item}</option>
                     ))}

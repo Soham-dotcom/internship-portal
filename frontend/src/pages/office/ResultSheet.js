@@ -27,7 +27,7 @@ const WeightsBar = ({ weights }) => (
   <section aria-labelledby="weights-title" className="section-card px-6 py-5 flex flex-col gap-3">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h2 id="weights-title" className="section-title m-0">How the final score is made</h2>
-      <span className="text-xs text-muted">each part&apos;s percent × its weight, added up</span>
+      <span className="text-xs text-muted">final score = sum of (each part&apos;s percentage × its weight)</span>
     </div>
     <div className="flex h-4 rounded-full overflow-hidden" role="img"
       aria-label={WEIGHTS.map(([key, label]) => `${label} ${weights[key]}%`).join(', ')}
@@ -151,7 +151,7 @@ const ResultSheet = () => {
                   <tr>
                     <th>Student</th><th>Branch</th><th>Group</th>
                     {COLUMNS.map(([k, t]) => <th key={k} className="text-right">{t}</th>)}
-                    <th className="text-right">Final</th>
+                    <th className="text-right">Final score</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -182,7 +182,7 @@ const ResultSheet = () => {
             </div>
           ))}
         </LoadGate>
-        <p className="m-0 px-6 py-3 border-t border-line text-[13px] text-muted">Marks are shown as percents. A dash means the mark is not in yet.</p>
+        <p className="m-0 px-6 py-3 border-t border-line text-[13px] text-muted">Marks are shown as percentages (out of 100). A dash means the mark has not been entered yet.</p>
       </section>
     </div>
   );

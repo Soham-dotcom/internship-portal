@@ -82,7 +82,7 @@ router.get('/mentors', async (req, res) => {
       {
         $lookup: {
           from: 'mentors',
-          localField: 'mentor',
+          localField: 'externalMentor', // groups store the industry evaluator here
           foreignField: '_id',
           as: 'mentorDetails'
         }
@@ -137,18 +137,21 @@ router.get('/companies/branches', async (req, res) => {
             company: '$standardized_company_name',
             branch: '$branch'
           },
+          companyName: { $first: '$companyName' }, // as written in the sheet, for display
           uniqueStudents: { $addToSet: '$uid' }
         }
       },
       {
         $project: {
           _id: 1,
+          companyName: 1,
           count: { $size: '$uniqueStudents' }
         }
       },
       {
         $group: {
           _id: '$_id.company',
+          companyName: { $first: '$companyName' },
           branches: {
             $push: {
               branch: '$_id.branch',
@@ -277,12 +280,14 @@ router.get('/summary', async (req, res) => {
         { 
           $group: { 
             _id: '$standardized_company_name', 
+            companyName: { $first: '$companyName' }, // as written in the sheet, for display
             uniqueStudents: { $addToSet: '$uid' } 
           } 
         },
         { 
           $project: { 
             _id: 1, 
+            companyName: 1,
             count: { $size: '$uniqueStudents' } 
           } 
         },

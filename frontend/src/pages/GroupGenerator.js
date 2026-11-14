@@ -167,7 +167,7 @@ const GroupGenerator = () => {
                 <input type="number" name="numGroups" value={groupSettings.numGroups} onChange={handleSettingChange} min="1" placeholder="Optional" className="form-input" />
               </label>
             </div>
-            <p className="m-0 text-xs text-muted">A number of groups, if given, wins over the group size.</p>
+            <p className="m-0 text-xs text-muted">If you enter a number of groups, it is used instead of students per group.</p>
             <label className="flex items-center gap-2 cursor-pointer text-sm">
               <input type="checkbox" name="randomize" checked={groupSettings.randomize} onChange={handleSettingChange} className="w-4 h-4 accent-accent-600" />
               Shuffle students before grouping

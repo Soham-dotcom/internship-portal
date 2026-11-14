@@ -41,7 +41,7 @@ const StudentResults = () => {
               <section className="section-card overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="data-table">
-                    <thead><tr><th>Component</th><th>Mark</th><th>Percent</th><th>Weight</th></tr></thead>
+                    <thead><tr><th>Component</th><th>Mark</th><th>Percentage</th><th>Weight</th></tr></thead>
                     <tbody>
                       {data.components.map((c) => (
                         <tr key={c.key}>
@@ -55,7 +55,7 @@ const StudentResults = () => {
                   </table>
                 </div>
                 <p className="m-0 px-6 py-3 border-t border-line text-[13px] text-muted">
-                  Final score = each component&apos;s percent × its weight, added up.
+                  Final score = sum of (each part&apos;s percentage × its weight).
                 </p>
               </section>
             </>
