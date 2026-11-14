@@ -143,7 +143,7 @@ const CompanyAnalytics = () => {
       </div>
 
       {classified > 0 && (
-        <ChartCard id="tech-split" title="Technical vs non-technical roles" note={`${classified} students, by the role type in the placement sheet`}>
+        <ChartCard id="tech-split" title="Technical vs non-technical roles" note={`${classified} of ${students} students have a role type recorded`}>
           <div className="flex h-4 rounded-full overflow-hidden bg-slate-100" role="img"
             aria-label={`Technical ${tech}, non-technical ${nonTech}`}
           >
@@ -153,6 +153,9 @@ const CompanyAnalytics = () => {
           <div className="flex flex-wrap gap-6 text-[13px]">
             <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-[3px] bg-accent-600" aria-hidden="true" />Technical <b>{tech}</b> ({techShare}%)</span>
             <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-[3px] bg-attention-600" aria-hidden="true" />Non-technical <b>{nonTech}</b> ({100 - techShare}%)</span>
+            {students > classified && (
+              <span className="text-muted">Not counted: <b className="text-ink">{students - classified}</b> {students - classified === 1 ? 'student' : 'students'} with no role type or no company in the placement sheet</span>
+            )}
           </div>
         </ChartCard>
       )}
