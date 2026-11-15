@@ -18,7 +18,7 @@ const { getInternalMentorModel } = require('../models/InternalMentor');
 const { getInternshipModel } = require('../models/Internship');
 const { getChangeRequestModel } = require('../models/ChangeRequest');
 const { audit } = require('../middleware/audit');
-const { validateStudentEdit, mergePending, sameValue } = require('../utils/changeRequests');
+const { validateStudentEdit, mergePending, APPROVAL_FIELDS } = require('../utils/changeRequests');
 const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
 const { DEFAULT_TOTAL_WEEKS, validateWeeklyReport, saveWeekPipeline } = require('../utils/weeklyReports');
 const { isDocumentKey, labelOf, presentDocuments } = require('../utils/documents');
@@ -41,11 +41,11 @@ const STUDENT_FIELDS = [
   'internshipType', 'companyLocation', 'startDate', 'endDate',
 ];
 
-// Phone is the student's own contact detail; internship facts go to the office for
-// approval (decision of 2026-10-22, docs/ROLE_ACCESS_PLAN.md).
+// Every correction, the phone number included, goes to the office for approval
+// (decision of 2026-11-15, docs/DECISIONS.md). `direct` stays in the contract, empty.
 const EDITABLE_FIELDS = {
-  direct: ['phone'],
-  needsApproval: ['startDate', 'endDate', 'internshipTitle', 'companyLocation'],
+  direct: [],
+  needsApproval: APPROVAL_FIELDS,
 };
 
 const pick = (doc, fields) => Object.fromEntries(fields.map((field) => [field, doc[field] ?? null]));
@@ -171,8 +171,8 @@ router.get('/internship', requireRole('student'), async (req, res, next) => {
 });
 
 /**
- * PATCH /api/me/internship (students): the phone changes at once; internship facts
- * become (or join) the student's open change request for the office to approve.
+ * PATCH /api/me/internship (students): every requested correction becomes (or joins)
+ * the student's open change request; nothing changes until the office approves it.
  * A locked year is refused before this runs (enforceYearLock).
  */
 router.patch('/internship', requireRole('student'), audit('me.internship.update', (req, res) => res.locals.auditDetails || {}), async (req, res, next) => {
@@ -189,35 +189,22 @@ router.patch('/internship', requireRole('student'), audit('me.internship.update'
       return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: edit.error });
     }
 
-    const changes = [];
-    if (edit.direct.phone !== undefined && !sameValue(student.phone, edit.direct.phone)) {
-      await getInternshipModel(db).updateOne({ _id: student._id }, { $set: { phone: edit.direct.phone } });
-      changes.push({ field: 'phone', from: student.phone ?? null, to: edit.direct.phone });
-    }
-
-    const requested = Object.keys(edit.requested).length > 0;
-    if (requested) {
-      await saveChangeRequest(ChangeRequest, {
-        student, open, requested: edit.requested, by: req.user.username,
-      });
-    }
+    await saveChangeRequest(ChangeRequest, {
+      student, open, requested: edit.requested, by: req.user.username,
+    });
     const latest = await latestRequest(ChangeRequest, student._id);
 
     res.locals.auditDetails = {
       uid: student.uid,
       internshipId: String(student._id),
-      changes,
-      ...(requested ? {
-        requested: Object.entries(latest?.status === 'pending' ? latest.fields : {})
-          .map(([field, value]) => ({ field, from: value.from, to: value.to })),
-      } : {}),
+      requested: Object.entries(latest?.status === 'pending' ? latest.fields : {})
+        .map(([field, value]) => ({ field, from: value.from, to: value.to })),
     };
 
-    const phone = changes.length ? edit.direct.phone : student.phone;
     return res.json({
       success: true,
       data: {
-        student: pick({ ...student, phone }, STUDENT_FIELDS),
+        student: pick(student, STUDENT_FIELDS),
         pendingChange: presentRequestToStudent(latest),
       },
     });

@@ -23,19 +23,18 @@ describe('parseIsoDate', () => {
 });
 
 describe('validateStudentEdit', () => {
-  it('splits a direct phone change from fields that need approval', () => {
+  it('sends a phone change for approval like every other correction', () => {
     const result = validateStudentEdit({ phone: ' +91 98765 43210 ', internshipTitle: '  ML   intern ' }, current);
     expect(result.error).toBeUndefined();
-    expect(result.direct).toEqual({ phone: '+91 98765 43210' });
-    expect(result.requested).toEqual({ internshipTitle: 'ML intern' });
+    expect(result.direct).toBeUndefined();
+    expect(result.requested).toEqual({ phone: '+91 98765 43210', internshipTitle: 'ML intern' });
   });
 
   it('ignores fields a student may not touch', () => {
     const result = validateStudentEdit({
       phone: '9123456789', uid: 'OTHER', companyName: 'X', external_marks: 100, assignedGroup: 'g',
     }, current);
-    expect(result.direct).toEqual({ phone: '9123456789' });
-    expect(result.requested).toEqual({});
+    expect(result.requested).toEqual({ phone: '9123456789' });
   });
 
   it('refuses an edit with nothing it may change', () => {

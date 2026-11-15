@@ -371,7 +371,7 @@ const HISTORY_LABELS = {
   'marks-import.external-marks': 'Industry evaluator marks imported',
   'marks-import.external-viva-marks': 'External viva marks imported',
   'marks-import.internal-viva-marks': 'Internal viva marks imported',
-  'me.internship.update': 'Edited by the student',
+  'me.internship.update': 'Correction requested by the student',
   'me.weekly-report.submit': 'Weekly report submitted by the student',
   'me.document.submit': 'Document submitted by the student',
   'documents.verify': 'Document verified by the office',

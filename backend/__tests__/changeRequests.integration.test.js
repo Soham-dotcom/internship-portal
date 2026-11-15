@@ -95,13 +95,24 @@ beforeEach(async () => {
 });
 
 describe('PATCH /api/me/internship (student)', () => {
-  it('changes the phone number straight away, and records it', async () => {
+  it('sends a phone change to the office for approval and leaves the record as it is', async () => {
     const res = await as('asha').patch('/api/me/internship', { phone: '9123456789' });
     expect(res.status).toBe(200);
-    expect(res.body.data.student.phone).toBe('9123456789');
-    expect((await record('2022300001')).phone).toBe('9123456789');
+    expect(res.body.data.student.phone).toBe('9000000001');
+    expect(res.body.data.pendingChange).toMatchObject({
+      status: 'pending', fields: { phone: { from: '9000000001', to: '9123456789' } },
+    });
+    expect((await record('2022300001')).phone).toBe('9000000001');
     const entry = await auditFor('me.internship.update');
-    expect(entry.details).toMatchObject({ uid: '2022300001', changes: [{ field: 'phone', from: '9000000001', to: '9123456789' }] });
+    expect(entry.details).toMatchObject({ uid: '2022300001', requested: [{ field: 'phone', from: '9000000001', to: '9123456789' }] });
+  });
+
+  it('applies the new phone number once the office approves it', async () => {
+    await as('asha').patch('/api/me/internship', { phone: '9123456789' });
+    const { _id: id } = await ChangeRequest.findOne({ uid: '2022300001' }).lean();
+    const res = await as('staff1').post(`/api/change-requests/${id}/approve`);
+    expect(res.body.data).toMatchObject({ applied: ['phone'], conflicts: [] });
+    expect((await record('2022300001')).phone).toBe('9123456789');
   });
 
   it('turns internship facts into a change request and leaves the record as it is', async () => {
@@ -194,7 +205,7 @@ describe('office change-request queue', () => {
     expect((await as('asha').get('/api/me/internship')).body.data.pendingChange).toBeNull();
   });
 
-  it("shows the student's edit and the approval in the office's History for that student", async () => {
+  it("shows the student's request and the approval in the office's History for that student", async () => {
     await as('asha').patch('/api/me/internship', { phone: '9123456789' });
     const id = await requestFromAsha();
     await as('staff1').post(`/api/change-requests/${id}/approve`);
@@ -204,9 +215,9 @@ describe('office change-request queue', () => {
     const student = await record('2022300001');
     const res = await as('staff1').get(`/api/internships/${student._id}/history`);
     const actions = res.body.data.history.map((h) => h.action);
-    expect(actions).toEqual(expect.arrayContaining(['Edited by the student', "Student's correction approved"]));
+    expect(actions).toEqual(expect.arrayContaining(['Correction requested by the student', "Student's correction approved"]));
     const approval = res.body.data.history.find((h) => h.action === "Student's correction approved");
-    expect(approval.changes.map((c) => c.field).sort()).toEqual(['endDate', 'internshipTitle']);
+    expect(approval.changes.map((c) => c.field).sort()).toEqual(['endDate', 'internshipTitle', 'phone']);
   });
 
   it('never overwrites a value the office changed after the student asked', async () => {

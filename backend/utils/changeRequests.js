@@ -1,13 +1,12 @@
 /**
  * Students' corrections to their own record (ROLE_ACCESS_PLAN T7).
  *
- * The phone number is the student's own contact detail and changes at once.
- * Internship facts go to the office as a change request (old → new per field), so
- * imported data is never silently overwritten by a student. Pure: validation,
+ * Every field a student may correct, the phone number included, goes to the office
+ * as a change request (old → new per field), so a student never silently overwrites
+ * the record (decision of 2026-11-15: the office checks phone changes too). Pure: validation,
  * comparison and merging; the routes do the reads and writes.
  */
-const DIRECT_FIELDS = ['phone'];
-const APPROVAL_FIELDS = ['startDate', 'endDate', 'internshipTitle', 'companyLocation'];
+const APPROVAL_FIELDS = ['phone', 'startDate', 'endDate', 'internshipTitle', 'companyLocation'];
 const DATE_FIELDS = new Set(['startDate', 'endDate']);
 const TEXT_MAX = 200;
 
@@ -45,13 +44,12 @@ const sameValue = (a, b) => {
 
 /**
  * Validates a student's edit against their stored record (and any request still
- * waiting for approval). Returns { error } or { direct, requested } with clean
+ * waiting for approval). Returns { error } or { requested } with clean
  * values. Fields a student may not edit are ignored; one invalid field rejects
  * the whole edit, so nothing half-saves.
  */
 const validateStudentEdit = (body, current = {}, pendingFields = {}) => {
   const input = body && typeof body === 'object' ? body : {};
-  const direct = {};
   const requested = {};
 
   if (input.phone !== undefined) {
@@ -60,7 +58,7 @@ const validateStudentEdit = (body, current = {}, pendingFields = {}) => {
     if (!PHONE_CHARS.test(phone) || digits < 7 || digits > 15) {
       return { error: 'Enter a valid phone number (7 to 15 digits).' };
     }
-    direct.phone = phone;
+    requested.phone = phone;
   }
 
   for (const field of APPROVAL_FIELDS) {
@@ -78,7 +76,7 @@ const validateStudentEdit = (body, current = {}, pendingFields = {}) => {
     }
   }
 
-  if (!Object.keys(direct).length && !Object.keys(requested).length) {
+  if (!Object.keys(requested).length) {
     return { error: 'Nothing to change: send at least one field you may edit.' };
   }
 
@@ -90,7 +88,7 @@ const validateStudentEdit = (body, current = {}, pendingFields = {}) => {
     return { error: 'The end date cannot be before the start date.' };
   }
 
-  return { direct, requested };
+  return { requested };
 };
 
 /**
@@ -111,7 +109,6 @@ const mergePending = (openFields, requested, current) => {
 };
 
 module.exports = {
-  DIRECT_FIELDS,
   APPROVAL_FIELDS,
   LABELS,
   parseIsoDate,

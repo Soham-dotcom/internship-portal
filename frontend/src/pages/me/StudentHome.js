@@ -139,7 +139,7 @@ const EditForm = ({ data, onSaved }) => {
     setError('');
     try {
       await updateMyInternship(changed);
-      toast.success('Saved. Corrections to internship details go to the office for approval.');
+      toast.success('Sent to the internship office. Your details change once they approve.');
       onSaved();
     } catch (err) {
       setError(err.response?.data?.message || 'Could not save. Nothing was changed.');
@@ -153,7 +153,7 @@ const EditForm = ({ data, onSaved }) => {
       <div className="section-card-header">
         <h2 className="section-title m-0">Update your details</h2>
         <p className="text-[13px] text-muted mt-1 mb-0">
-          Your phone number changes straight away. Other corrections are sent to the internship office for approval.
+          Corrections, including a new phone number, go to the internship office. Your details change once they approve.
         </p>
       </div>
       <div className="section-card-body space-y-3">
@@ -171,7 +171,7 @@ const EditForm = ({ data, onSaved }) => {
           {Object.keys(initial).map((field) => (
             <div key={field}>
               <label htmlFor={`me-${field}`} className="form-label">
-                {FIELD_LABELS[field]}{editableFields.needsApproval.includes(field) && ' (needs approval)'}
+                {FIELD_LABELS[field]}
               </label>
               <input
                 id={`me-${field}`}
@@ -186,7 +186,7 @@ const EditForm = ({ data, onSaved }) => {
         </div>
         {error && <div className="alert-error" role="alert">{error}</div>}
         <button type="submit" className="btn-primary" disabled={locked || saving || !Object.keys(changed).length}>
-          {saving ? 'Saving…' : 'Save changes'}
+          {saving ? 'Sending…' : 'Send for approval'}
         </button>
       </div>
     </form>

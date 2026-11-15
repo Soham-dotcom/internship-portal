@@ -119,8 +119,8 @@ describe('GET /api/me/internship', () => {
   it('says which fields the student may change, and how', async () => {
     const res = await get('asha');
     expect(res.body.data.editableFields).toEqual({
-      direct: ['phone'],
-      needsApproval: ['startDate', 'endDate', 'internshipTitle', 'companyLocation'],
+      direct: [],
+      needsApproval: ['phone', 'startDate', 'endDate', 'internshipTitle', 'companyLocation'],
     });
   });
 

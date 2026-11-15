@@ -9,7 +9,7 @@ import { localDay } from '../../utils/dates';
 // Students' corrections to their internship details (ROLE_ACCESS_PLAN T7/T16).
 
 const LABELS = {
-  startDate: 'Start date', endDate: 'End date', internshipTitle: 'Internship title', companyLocation: 'Company location',
+  phone: 'Phone', startDate: 'Start date', endDate: 'End date', internshipTitle: 'Internship title', companyLocation: 'Company location',
 };
 const show = (field, value) => {
   if (value === null || value === undefined || value === '') return '(empty)';
