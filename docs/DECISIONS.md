@@ -5,6 +5,32 @@ Newest first.
 
 ---
 
+## 2026-11-15: Phone changes need office approval; weekly reports only for weeks an admin opens
+
+**What.** (1) A student's new phone number now goes to the office's Corrections queue like every
+other correction, instead of changing at once. (2) Students can submit or edit a weekly report only
+for weeks an admin has opened on the Locks page (`YearSettings.openWeeks`); every other week returns
+403 `WEEK_NOT_OPEN`. A new year starts with no week open.
+
+**Why.** Both were the office's request. The phone number is how examiners and the office reach a
+student, so a typo or a wrong number should be caught by a person. Opening weeks one at a time stops
+students from filling in future weeks in advance, or quietly rewriting old ones after they were read.
+
+**How.** The phone joined `APPROVAL_FIELDS`, so it reuses the existing change-request flow (one open
+request per student, applied only if the record still holds the old value). Open weeks are a list of
+numbers on the year's settings, changed with `$addToSet` / `$pull`, so opening twice is harmless;
+every change is audited. The check runs on the server; the student page only hides closed weeks.
+
+**Rejected.** *Opening weeks by date* (auto-open on the deadline): less control, and the office
+already decides when a week is due. *Staff can open weeks too*: kept admin-only to match the other
+locks; easy to widen. *A separate "closed" message per week on the student page*: the page simply
+offers only open weeks, which is clearer.
+
+**Trade-off.** More work for the office: someone must open each week, and approve phone changes.
+The progress tracker and reminders still count a missed past week as overdue even if it is closed.
+
+---
+
 ## 2026-11-07: Rebuild the frontend from an approved design, one page per commit
 
 **What.** Every page now follows the "SPIT Navy" design the office approved on 2026-11-02 (navy

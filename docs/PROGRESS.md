@@ -2,6 +2,20 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-11-15: Phone changes go to the office; weekly reports only for opened weeks
+
+**Built:** a student's phone change now becomes a correction the office approves (it no longer
+changes at once). Admins open or close each week on the Locks page ("Weekly reports open to
+students"); students can submit or edit only open weeks (403 `WEEK_NOT_OPEN` otherwise), and the
+student page offers only those. New endpoint `PUT /api/year-settings/open-weeks` (admin, audited).
+The student History label is now "Correction requested by the student".
+
+**Tested:** test first. Backend 444 tests (46 suites; new cases for phone approval and applying it,
+open/closed weeks, editing a closed submitted week, admin-only, bad weeks, audit); frontend 20; clean
+build. In the browser on the local copy: admin opened week 2, the student saw only week 2 to submit
+and no Edit on closed week 1; the student's phone change showed as waiting, and staff saw it in
+Corrections as 9000000001 → 9123456789.
+
 ## 2026-11-15: Wording review for external examiners, and two analytics fixes
 
 **Changed:** every chart and table now says what it counts, how it is ranked and how many are

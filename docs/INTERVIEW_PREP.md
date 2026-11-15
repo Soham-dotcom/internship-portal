@@ -139,6 +139,12 @@ Yes, open redirect: `/login?next=https://evil.com` would bounce a user to a phis
 real sign-in. `safeNextPath` only accepts same-app paths: it must start with "/", not "//", and
 not point back to /login. It's unit-tested.
 
+**Q: How do you stop a student submitting next month's weekly report today?**
+An admin opens weeks one at a time on the Locks page; the open weeks are a list on the year's
+settings. The server refuses any other week with 403 `WEEK_NOT_OPEN`, so hiding the form in the UI is
+only a convenience, not the protection. The same check stops a student rewriting an old week after
+it has been read. Opening is idempotent (`$addToSet`) and every change is audited.
+
 **Q: Tell me about a performance fix. How did you know it worked?**
 The evaluator directory ran one database query per mentor just to count students: about 90 queries
 and roughly a second per load. I measured that first, on the real production data, read-only.

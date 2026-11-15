@@ -120,11 +120,11 @@ increments `tokenVersion`.
 - *Every request:* the gate `restrictSelfService` lets these roles reach `/api/me/*` and nothing
   else. `/api/me` endpoints never take another person's id: `utils/selfService.js` resolves the
   caller's own record from `req.user.link` in the year's database.
-- *Students (Phase 2):* own record, group and examiners; the phone changes at once, while dates,
-  title and location become a **change request** the office approves (`routes/change-requests.js`,
+- *Students (Phase 2):* own record, group and examiners; phone, dates, title and location become a
+  **change request** the office approves (`routes/change-requests.js`,
   applied only where the record still holds the old value); weekly reports (summary in
   `weekly_report_data.weekN`, link in `weekly_report_links.weekN`, saved and recounted in one
-  pipeline update); a **document checklist** of links on `Internship.documents`, reviewed by the
+  pipeline update, and only for weeks an admin has opened in `YearSettings.openWeeks`); a **document checklist** of links on `Internship.documents`, reviewed by the
   office against the exact link it opened (`routes/documents.js`); a progress tracker.
 - *Evaluators (Phase 3):* `utils/evaluatorScope.js` scopes every group query to the evaluator's own
   mentor record, so another evaluator's group or student is simply "not found". They see their

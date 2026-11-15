@@ -68,13 +68,14 @@ from their own account link.
 - **Deadlines, notices, reminders**: reminders go out only when an admin clicks Send, in the background, with
   a 24-hour skip and a daily limit.
 - **Locks**: year lock (read-only year) and per-component marks locks; admins can override with a reason.
+  The same page opens or closes each week for students' weekly reports.
 - **Users**: provision accounts in bulk (one-time temporary passwords as CSV), reset passwords, filter by role.
 - **Audit log** of every important action (PII-free details). **Analytics** by company and branch.
 
 ### Student
-Home with the next step (overdue first) and a step tracker; weekly report submit/edit; document links;
-results with a score ring and breakdown; examiner info; notices; update own details (phone changes at once,
-other fields go to the office for approval).
+Home with the next step (overdue first) and a step tracker; weekly report submit/edit (only for weeks an admin has opened); document links;
+results with a score ring and breakdown; examiner info; notices; update own details (every change, the phone
+included, goes to the office for approval).
 
 ### Evaluator
 "My groups": enter marks per student (Saved / Not saved status), submit a group (then locked until the office

@@ -162,8 +162,8 @@ Students see `all`, `students` and their own branch's; evaluators see `all` and 
     "internal": { "name": "Prof. …", "email": "…" },
     "external": { "name": "…", "email": "…" } },
   "editableFields": {
-    "direct": ["phone"],
-    "needsApproval": ["startDate", "endDate", "internshipTitle", "companyLocation"] },
+    "direct": [],
+    "needsApproval": ["phone", "startDate", "endDate", "internshipTitle", "companyLocation"] },
   "pendingChange": null,
   "locked": false } }
 ```
@@ -180,9 +180,9 @@ Send only the fields being changed:
 ```json
 { "phone": "9876543210", "startDate": "2026-01-05", "endDate": "2026-05-30" }
 ```
-- `phone` is applied straight away.
-- `startDate`, `endDate`, `internshipTitle`, `companyLocation` become a **change request** for the
-  office to approve. Dates are sent as `YYYY-MM-DD`. There's one open request per student:
+- **Changed 2026-11-15:** every field, `phone` included, becomes a **change request** for the
+  office to approve; nothing on the record changes until then. `editableFields.direct` is now empty.
+- `phone`, `startDate`, `endDate`, `internshipTitle`, `companyLocation` are the fields a student may ask to change. Dates are sent as `YYYY-MM-DD`. There's one open request per student:
   sending again **adds to** it (a field sent again takes the new value), and sending a field's
   **current** value withdraws that field. If nothing is left, the request disappears.
 - The offer-letter link is **not** edited here: it is a document in the checklist (⏳, section 3).
@@ -200,13 +200,14 @@ Send only the fields being changed:
 { "success": true, "data": {
   "totalWeeks": 8,
   "weeks": [
-    { "week": 1, "summary": "Set up the data pipeline…", "link": "https://drive.google.com/…" },
-    { "week": 2, "summary": "", "link": "" } ],
+    { "week": 1, "summary": "Set up the data pipeline…", "link": "https://drive.google.com/…", "open": false },
+    { "week": 2, "summary": "", "link": "", "open": true } ],
   "locked": false } }
 ```
 - `totalWeeks` comes from the office's evaluation settings (default 8).
 - A week the office imported from Excel shows its summary with an empty `link`.
 - `locked: true` once the office locks weekly reports (or the whole year): render read-only.
+- `open` (added 2026-11-15): whether an admin has opened that week. Only open weeks can be submitted or edited.
 
 ### `PUT /me/weekly-reports/:week` ✅
 `:week` is 1…`totalWeeks`.
@@ -215,7 +216,8 @@ Send only the fields being changed:
 ```
 → 200 with the saved week. **Both are required**: a plain-text summary (up to 2,000 characters)
 and an `https://` link to the full report. Can be edited until the office locks the weekly-reports
-component (then 423). 400 for an out-of-range week, a missing or too-long summary, or a missing or
+component (then 423). **403 `WEEK_NOT_OPEN`** if an admin hasn't opened that week (checked before the
+lock; new years start with no week open). 400 for an out-of-range week, a missing or too-long summary, or a missing or
 non-https link (`http:`, `javascript:` and `user:password@` links are refused).
 → `{ "data": { "week": 2, "summary": "…", "link": "…", "completed": 3 } }`, where `completed` is the
 number of weeks with a summary (the same count the office's marks use).
@@ -442,6 +444,11 @@ component again. Audited. 404 if that component wasn't submitted for the group.
   plus `All` (or just the requested branch); "Pending" where a final score can't be calculated yet.
   The file is named `results-<year>[-<branch>]-draft.xlsx` until results are published. Audited.
 - 400 `VALIDATION_FAILED` for an unknown branch. The scores are the same numbers students see.
+
+### `PUT /year-settings/open-weeks` ✅ (admin, added 2026-11-15)
+`{ "week": 3, "open": true }` opens week 3 for students' weekly reports; `"open": false` closes it.
+Idempotent. 400 for a week outside 1…`totalWeeks` or a missing boolean; 403 for staff and every
+other role. Audited as `weekly.open-change`. `GET /year-settings` returns `openWeeks` (sorted).
 
 ### `POST /year-settings/publish-results` ✅ (admin)
 ```json
