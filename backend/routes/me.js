@@ -222,9 +222,12 @@ router.get('/weekly-reports', requireRole('student'), async (req, res, next) => 
     const [totalWeeks, settings] = await Promise.all([totalWeeksFor(getYearDb(req.year)), getYearSettings(req.year)]);
     const summaries = student.weekly_report_data || {};
     const links = student.weekly_report_links || {};
+    const openWeeks = new Set(settings.openWeeks || []);
     const weeks = Array.from({ length: totalWeeks }, (_, index) => {
       const key = `week${index + 1}`;
-      return { week: index + 1, summary: String(summaries[key] ?? ''), link: String(links[key] ?? '') };
+      return {
+        week: index + 1, summary: String(summaries[key] ?? ''), link: String(links[key] ?? ''), open: openWeeks.has(index + 1),
+      };
     });
 
     return res.json({
@@ -240,8 +243,9 @@ router.get('/weekly-reports', requireRole('student'), async (req, res, next) => 
  * PUT /api/me/weekly-reports/:week (students) { summary, link }
  *
  * Saves the week and recounts completed weeks in one atomic update, using the same
- * rule as the Excel import, so the two can never disagree. Refused once the office
- * locks weekly reports: students have no override.
+ * rule as the Excel import, so the two can never disagree. Only weeks an admin has
+ * opened are accepted (403 WEEK_NOT_OPEN), and nothing once the office locks weekly
+ * reports: students have no override.
  */
 router.put('/weekly-reports/:week', requireRole('student'), audit('me.weekly-report.submit', (req, res) => res.locals.auditDetails || {}), async (req, res, next) => {
   try {
@@ -254,6 +258,14 @@ router.put('/weekly-reports/:week', requireRole('student'), audit('me.weekly-rep
     }, await totalWeeksFor(db));
     if (report.error) {
       return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: report.error });
+    }
+    const settings = await getYearSettings(req.year);
+    if (!(settings.openWeeks || []).includes(report.week)) {
+      return res.status(403).json({
+        success: false,
+        code: 'WEEK_NOT_OPEN',
+        message: `Week ${report.week} is not open for weekly reports. The internship office opens each week when it is due.`,
+      });
     }
     if (!(await ensureMarksWritable(req, res, ['weekly_reports_completed']))) return undefined;
 

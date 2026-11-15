@@ -6,6 +6,8 @@ const { audit } = require('../middleware/audit');
 const { getYearSettings } = require('../middleware/locks');
 const { MARK_FIELDS } = require('../utils/marks');
 const { validateDeadlines } = require('../utils/deadlines');
+const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
+const { DEFAULT_TOTAL_WEEKS } = require('../utils/weeklyReports');
 
 const router = express.Router();
 
@@ -21,6 +23,7 @@ const view = (settings) => ({
   resultsPublishedAt: settings.resultsPublishedAt || null,
   resultsPublishedBy: settings.resultsPublishedBy || null,
   deadlines: settings.deadlines || {},
+  openWeeks: [...(settings.openWeeks || [])].sort((a, b) => a - b),
 });
 
 const readReason = (req) => String(req.body?.reason || '').trim();
@@ -93,6 +96,35 @@ router.put('/marks-locks', requireRole('admin'), audit('marks.lock-change', (req
     return res.json({
       success: true,
       message: `${field} is now ${lock ? 'locked' : 'unlocked'}.`,
+      data: view(await getYearSettings(req.year)),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * PUT /api/year-settings/open-weeks  { week: 3, open: true } (admin)
+ * Opens or closes one week for students' weekly reports. Students can submit or
+ * edit only open weeks (routes/me.js). Idempotent: opening an open week is a no-op.
+ */
+router.put('/open-weeks', requireRole('admin'), audit('weekly.open-change', (req) => ({
+  week: req.body?.week,
+  open: req.body?.open,
+})), async (req, res, next) => {
+  try {
+    const { week, open } = req.body || {};
+    const settings = await getEvaluationSettingsModel(getYearDb(req.year)).findOne({ key: 'default' }).select('totalWeeks').lean();
+    const totalWeeks = settings?.totalWeeks || DEFAULT_TOTAL_WEEKS;
+    if (!Number.isInteger(week) || week < 1 || week > totalWeeks || typeof open !== 'boolean') {
+      return res.status(400).json({
+        success: false, code: 'VALIDATION_FAILED', message: `Send { "week": 1 to ${totalWeeks}, "open": true or false }.`,
+      });
+    }
+    await model(req).updateOne({ key: 'default' }, open ? { $addToSet: { openWeeks: week } } : { $pull: { openWeeks: week } }, { upsert: true });
+    return res.json({
+      success: true,
+      message: `Week ${week} is now ${open ? 'open' : 'closed'} for weekly reports.`,
       data: view(await getYearSettings(req.year)),
     });
   } catch (error) {

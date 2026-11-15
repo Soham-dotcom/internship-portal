@@ -30,6 +30,7 @@ const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
   asha: { ...base, _id: 'asha', username: '2022300001', role: 'student', link: { uid: '2022300001' } },
   staff1: { ...base, _id: 'staff1', username: 'helper', role: 'staff' },
+  root: { ...base, _id: 'root', username: 'root', role: 'admin' },
   lead: { ...base, _id: 'lead', username: 'lead@company.com', role: 'external_evaluator', link: { email: 'lead@company.com' } },
 };
 
@@ -68,6 +69,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await Promise.all([Internship.deleteMany({}), YearSettings.deleteMany({})]);
+  // Most tests are about saving, so every week starts open; the "open weeks" tests close them.
+  await YearSettings.create({ key: 'default', openWeeks: [1, 2, 3, 4, 5, 6] });
   // Week 1 arrived earlier through the office's Excel import (text only).
   await Internship.create({
     uid: '2022300001', name: 'Asha Patil', weekly_report_data: { week1: 'Imported summary' }, weekly_reports_completed: 1,
@@ -80,8 +83,8 @@ describe('GET /api/me/weekly-reports', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.totalWeeks).toBe(6);
     expect(res.body.data.weeks).toHaveLength(6);
-    expect(res.body.data.weeks[0]).toEqual({ week: 1, summary: 'Imported summary', link: '' });
-    expect(res.body.data.weeks[1]).toEqual({ week: 2, summary: '', link: '' });
+    expect(res.body.data.weeks[0]).toEqual({ week: 1, summary: 'Imported summary', link: '', open: true });
+    expect(res.body.data.weeks[1]).toEqual({ week: 2, summary: '', link: '', open: true });
     expect(res.body.data.locked).toBe(false);
   });
 });
@@ -139,8 +142,8 @@ describe('PUT /api/me/weekly-reports/:week', () => {
   });
 
   it('is refused once the office locks weekly reports, with no override for students', async () => {
-    await YearSettings.create({
-      key: 'default', marksLocks: [{ field: 'weekly_reports_completed', lockedAt: new Date(), lockedBy: 'root' }],
+    await YearSettings.updateOne({ key: 'default' }, {
+      $set: { marksLocks: [{ field: 'weekly_reports_completed', lockedAt: new Date(), lockedBy: 'root' }] },
     });
     const res = await as('asha').put('/api/me/weekly-reports/2', { summary: 'Late', link: LINK });
     expect(res.status).toBe(423);
@@ -149,7 +152,7 @@ describe('PUT /api/me/weekly-reports/:week', () => {
   });
 
   it('is refused while the year is locked', async () => {
-    await YearSettings.create({ key: 'default', locked: true, lockedAt: new Date(), lockedBy: 'root' });
+    await YearSettings.updateOne({ key: 'default' }, { $set: { locked: true, lockedAt: new Date(), lockedBy: 'root' } });
     expect((await as('asha').put('/api/me/weekly-reports/2', { summary: 'x', link: LINK })).status).toBe(423);
   });
 
@@ -170,5 +173,65 @@ describe('PUT /api/me/weekly-reports/:week', () => {
   it('is for students only', async () => {
     expect((await as('lead').get('/api/me/weekly-reports')).status).toBe(403);
     expect((await as('staff1').put('/api/me/weekly-reports/2', { summary: 'x', link: LINK })).status).toBe(403);
+  });
+});
+
+describe('weeks the admin opens', () => {
+  const openOnly = (...weeks) => YearSettings.updateOne({ key: 'default' }, { $set: { openWeeks: weeks } });
+
+  it('marks each week open or closed for the student', async () => {
+    await openOnly(3);
+    const { weeks } = (await as('asha').get('/api/me/weekly-reports')).body.data;
+    expect(weeks.filter((w) => w.open).map((w) => w.week)).toEqual([3]);
+  });
+
+  it('accepts a report only for an open week, and refuses other weeks, even editing a submitted one', async () => {
+    await openOnly(3);
+    expect((await as('asha').put('/api/me/weekly-reports/3', { summary: 'Week three', link: LINK })).status).toBe(200);
+
+    for (const week of ['2', '1']) { // 2 is empty, 1 was already submitted
+      // eslint-disable-next-line no-await-in-loop
+      const res = await as('asha').put(`/api/me/weekly-reports/${week}`, { summary: 'Sneaky', link: LINK });
+      expect({ week, status: res.status, code: res.body.code }).toEqual({ week, status: 403, code: 'WEEK_NOT_OPEN' });
+    }
+    const stored = await asha();
+    expect(stored.weekly_report_data).toEqual({ week1: 'Imported summary', week3: 'Week three' });
+  });
+
+  it('nothing is open in a new year until the admin opens a week', async () => {
+    await YearSettings.deleteMany({});
+    expect((await as('asha').get('/api/me/weekly-reports')).body.data.weeks.some((w) => w.open)).toBe(false);
+    expect((await as('asha').put('/api/me/weekly-reports/2', { summary: 'x', link: LINK })).status).toBe(403);
+  });
+
+  it('the admin opens and closes a week, and it is audited', async () => {
+    await openOnly();
+    const opened = await as('root').put('/api/year-settings/open-weeks', { week: 4, open: true });
+    expect(opened.status).toBe(200);
+    expect(opened.body.data.openWeeks).toEqual([4]);
+    expect((await as('root').put('/api/year-settings/open-weeks', { week: 4, open: true })).body.data.openWeeks).toEqual([4]);
+    expect((await as('asha').put('/api/me/weekly-reports/4', { summary: 'Now open', link: LINK })).status).toBe(200);
+
+    const closed = await as('root').put('/api/year-settings/open-weeks', { week: 4, open: false });
+    expect(closed.body.data.openWeeks).toEqual([]);
+    expect((await as('asha').put('/api/me/weekly-reports/4', { summary: 'Too late', link: LINK })).status).toBe(403);
+
+    let entry = null;
+    for (let i = 0; i < 150 && !entry; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      entry = await getAuditLogModel(getSharedDb()).findOne({ action: 'weekly.open-change', 'details.open': false }).lean();
+      // eslint-disable-next-line no-await-in-loop
+      if (!entry) await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(entry?.details).toMatchObject({ week: 4, open: false });
+  });
+
+  it('only an admin can open weeks, and only real weeks of the year', async () => {
+    expect((await as('staff1').put('/api/year-settings/open-weeks', { week: 2, open: true })).status).toBe(403);
+    expect((await as('asha').put('/api/year-settings/open-weeks', { week: 2, open: true })).status).toBe(403);
+    for (const body of [{ week: 0, open: true }, { week: 7, open: true }, { week: 'two', open: true }, { week: 2 }]) {
+      // eslint-disable-next-line no-await-in-loop
+      expect((await as('root').put('/api/year-settings/open-weeks', body)).status).toBe(400);
+    }
   });
 });

@@ -27,6 +27,10 @@ const yearSettingsSchema = new mongoose.Schema({
   // Due dates set by the office (utils/deadlines.js): { week1: Date, finalReport: Date, marks: Date, … }.
   deadlines: { type: mongoose.Schema.Types.Mixed, default: {} },
 
+  // Weeks students may submit or edit a weekly report for, opened one by one by an
+  // admin (decision of 2026-11-15). Empty means no week is open.
+  openWeeks: { type: [Number], default: [] },
+
   marksLocks: [{
     _id: false,
     field: { type: String, enum: MARK_FIELDS, required: true },

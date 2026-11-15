@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { getYearSettings, lockYear, unlockYear, setMarksLock } from '../api/axios';
+import { getYearSettings, getEvaluationSettings, lockYear, unlockYear, setMarksLock, setWeekOpen } from '../api/axios';
 import { getAuthYear } from '../auth/session';
 import { confirmDialog, promptDialog } from '../ui/feedback';
 
@@ -23,13 +23,15 @@ const when = (value) => (value ? new Date(value).toLocaleString() : '');
 const Locks = () => {
   const year = getAuthYear();
   const [settings, setSettings] = useState(null);
+  const [totalWeeks, setTotalWeeks] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
 
   const load = useCallback(async () => {
     try {
-      const response = await getYearSettings();
+      const [response, evaluation] = await Promise.all([getYearSettings(), getEvaluationSettings()]);
       setSettings(response.data.data);
+      setTotalWeeks(Number(evaluation.data.data?.totalWeeks) || 0);
     } catch (error) {
       setMessage({ type: 'error', text: error.response?.data?.message || 'Could not load the lock settings.' });
     }
@@ -92,6 +94,9 @@ const Locks = () => {
     }
   };
 
+  const openWeeks = new Set(settings?.openWeeks || []);
+  const handleToggleWeek = (week) => run(() => setWeekOpen(week, !openWeeks.has(week)));
+
   const lockFor = (field) => settings?.marksLocks?.find((l) => l.field === field);
 
   return (
@@ -99,7 +104,7 @@ const Locks = () => {
       <header>
         <h1 className="page-title m-0">Locks</h1>
         <p className="page-subtitle">
-          Protect finished work for academic year {year}. Locked data can only be changed by an admin, with a recorded reason.
+          Protect finished work for academic year {year}, and choose which weekly reports students can submit.
         </p>
       </header>
 
@@ -134,6 +139,32 @@ const Locks = () => {
             >
               {settings.locked ? 'Unlock year' : 'Lock year'}
             </button>
+          </section>
+
+          <section aria-labelledby="open-weeks-title" className="section-card px-6 py-5 flex flex-col gap-3">
+            <div>
+              <h2 id="open-weeks-title" className="section-title m-0">Weekly reports open to students</h2>
+              <p className="m-0 mt-1 text-[13px] text-muted">
+                Students can submit or edit a week's report only while that week is open. Click a week to open or close it.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Weeks open to students">
+              {Array.from({ length: totalWeeks }, (_, i) => i + 1).map((week) => {
+                const isOpen = openWeeks.has(week);
+                return (
+                  <button key={week} type="button" aria-pressed={isOpen} disabled={busy} onClick={() => handleToggleWeek(week)}
+                    className={`h-9 px-3.5 rounded-full border text-[13px] font-semibold ${isOpen
+                      ? 'bg-accent-600 border-accent-600 text-white'
+                      : 'bg-white border-slate-300 text-slate-700 hover:border-accent-600 hover:text-accent-700'}`}
+                  >
+                    Week {week}{isOpen ? ' · Open' : ''}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="m-0 text-[13px] text-slate-600">
+              {openWeeks.size ? `Open now: ${[...openWeeks].sort((a, b) => a - b).map((w) => `week ${w}`).join(', ')}.` : 'No week is open, so students cannot submit any weekly report.'}
+            </p>
           </section>
 
           <section aria-labelledby="marks-locks-title" className="flex flex-col gap-3">

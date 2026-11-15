@@ -65,7 +65,7 @@ const SubmittedWeek = ({ week, locked, onSaved }) => {
           <p className="m-0 text-sm leading-relaxed whitespace-pre-line">{week.summary}</p>
           {week.link && <a href={week.link} target="_blank" rel="noopener noreferrer" className="text-[13px] font-semibold no-underline break-all">Open report</a>}
         </div>
-        {!locked && !editing && (
+        {!locked && week.open && !editing && (
           <button type="button" className="text-[13px] font-semibold text-accent-700 self-start" onClick={() => setEditing(true)}>Edit</button>
         )}
       </div>
@@ -84,7 +84,9 @@ const StudentWeeklyReports = () => {
 
   const weeks = data?.weeks || [];
   const submitted = weeks.filter((w) => w.summary);
-  const open = weeks.filter((w) => !w.summary);
+  // Only weeks the office has opened can be submitted (or edited).
+  const open = weeks.filter((w) => w.open && !w.summary);
+  const anyOpen = weeks.some((w) => w.open);
   const current = open.find((w) => w.week === picked) || open[0];
   const later = open.filter((w) => w !== current);
 
@@ -93,7 +95,7 @@ const StudentWeeklyReports = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="page-title m-0">Weekly reports</h1>
-          <p className="page-subtitle">Each week needs a short summary and a link to your report.</p>
+          <p className="page-subtitle">Each week needs a short summary and a link to your report. You can submit a week once the internship office opens it.</p>
         </div>
         {data && (
           <div className="flex items-center gap-3">
@@ -109,6 +111,10 @@ const StudentWeeklyReports = () => {
         {data && (
           <>
             {data.locked && <div className="alert-warning">The office has locked weekly reports, so they can no longer be changed.</div>}
+
+            {!data.locked && !anyOpen && (
+              <div className="alert-info">No week is open right now. The internship office opens each week when its report is due.</div>
+            )}
 
             {current && !data.locked && (
               <section aria-labelledby="current-week" className="bg-white border-2 border-accent-600 rounded-card px-6 py-5 flex flex-col gap-4">

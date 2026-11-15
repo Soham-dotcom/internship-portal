@@ -208,6 +208,7 @@ export const getYearSettings = () => axiosInstance.get('/year-settings');
 export const lockYear = (reason) => axiosInstance.post('/year-settings/lock', { reason });
 export const unlockYear = (reason) => axiosInstance.post('/year-settings/unlock', { reason });
 export const setMarksLock = (field, locked, reason) => axiosInstance.put('/year-settings/marks-locks', { field, locked, reason });
+export const setWeekOpen = (week, open) => axiosInstance.put('/year-settings/open-weeks', { week, open });
 
 // Recycle Bin (admin only on the server)
 export const getRecycleBin = () => axiosInstance.get('/internships/recycle-bin');
