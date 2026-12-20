@@ -17,10 +17,8 @@ const LABELS = {
 };
 const OUT_OF = { external_marks: 100, external_viva_marks: 40, internal_viva_marks: 40 };
 
-// Same rule as the server's final score: an external mark of 0 means "not entered"
-// (imported records start at 0); the internal viva's 0 is a real mark.
-const isEntered = (component, value) => value !== null && value !== undefined && value !== ''
-  && !(component.startsWith('external') && Number(value) === 0);
+// Nullable marks in PostgreSQL: null/undefined/'' means "not entered"; 0 is a genuine zero score.
+const isEntered = (component, value) => value !== null && value !== undefined && value !== '';
 const shown = (component, value) => (isEntered(component, value) ? value : '');
 const isMarked = (student, components) => components.every((c) => isEntered(c, student.marks[c]));
 

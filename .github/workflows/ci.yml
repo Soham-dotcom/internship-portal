@@ -1,6 +1,5 @@
-# Runs on every push and pull request: nothing reaches main without green tests
-# and a frontend build that compiles with zero warnings (Vercel builds with CI=true,
-# so a warning that slips through here would fail the real deploy).
+# Runs on every push and pull request: nothing reaches main without green PostgreSQL
+# tests and a frontend build that compiles with zero warnings.
 
 name: CI
 
@@ -20,19 +19,31 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: portal_migration_test
+          POSTGRES_PASSWORD: local_ci_only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGDATABASE: portal_migration_test
+      PGPASSWORD: local_ci_only
+      NODE_ENV: test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      # The in-memory MongoDB binary used by the integration tests (~100 MB).
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/mongodb-binaries
-          key: mongodb-binaries-${{ runner.os }}-v1
       - run: npm ci
-      - run: npm test -- --ci
+      - run: node backend/scripts/test-postgres-migration.js --postgres
+      - run: npm test -- --ci --runInBand
 
   frontend:
     runs-on: ubuntu-latest

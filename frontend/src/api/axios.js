@@ -155,9 +155,12 @@ export const verifyDocument = (studentId, key, link) => axiosInstance.post(`/doc
 export const rejectDocument = (studentId, key, link, note) => axiosInstance.post(`/documents/${studentId}/${key}/reject`, { link, note });
 export const getResultSheet = (branch) => axiosInstance.get('/results', { params: branch ? { branch } : {} });
 export const downloadResultSheet = (branch) => axiosInstance.get('/results/export', { params: branch ? { branch } : {}, responseType: 'blob' });
-export const publishResults = (published) => axiosInstance.post('/year-settings/publish-results', { published });
-export const saveDeadlines = (deadlines) => axiosInstance.put('/year-settings/deadlines', { deadlines });
+export const publishResults = (published) => axiosInstance.post('/year-settings/publish-results', { published })
+  .then((res) => { invalidateYearSettingsClientCache(); return res; });
+export const saveDeadlines = (deadlines) => axiosInstance.put('/year-settings/deadlines', { deadlines })
+  .then((res) => { invalidateYearSettingsClientCache(); return res; });
 export const getCycleDashboard = (params) => axiosInstance.get('/dashboard', { params });
+export const getDashboardOverview = () => axiosInstance.get('/dashboard/overview');
 export const previewReminders = (groups) => axiosInstance.get('/reminders/preview', { params: { groups: groups.join(',') } });
 export const sendReminders = (groups) => axiosInstance.post('/reminders/send', { groups });
 export const getReminderBatch = (id) => axiosInstance.get(`/reminders/batches/${id}`);
@@ -179,6 +182,9 @@ export const getInternships = (filters = {}) => {
   });
   return axiosInstance.get('/internships', { params });
 };
+
+// Lightweight list projection: omits multi-KB weekly report essays while keeping counts & joined group names.
+export const getInternshipsList = () => axiosInstance.get('/internships', { params: { view: 'list' } });
 
 export const getInternshipById = (id) => {
   return axiosInstance.get(`/internships/${id}`);
@@ -204,11 +210,31 @@ export const getStudentHistory = (id) => axiosInstance.get(`/internships/${id}/h
 export const recordExport = (kind, rows) => axiosInstance.post('/audit-logs/export', { kind, rows }).catch(() => {});
 
 // Year and marks locks (changes are admin only on the server)
+let yearSettingsMemo = { expiresAt: 0, promise: null };
+export const invalidateYearSettingsClientCache = () => {
+  yearSettingsMemo = { expiresAt: 0, promise: null };
+};
 export const getYearSettings = () => axiosInstance.get('/year-settings');
-export const lockYear = (reason) => axiosInstance.post('/year-settings/lock', { reason });
-export const unlockYear = (reason) => axiosInstance.post('/year-settings/unlock', { reason });
-export const setMarksLock = (field, locked, reason) => axiosInstance.put('/year-settings/marks-locks', { field, locked, reason });
-export const setWeekOpen = (week, open) => axiosInstance.put('/year-settings/open-weeks', { week, open });
+export const getYearSettingsCached = () => {
+  const now = Date.now();
+  if (yearSettingsMemo.promise && yearSettingsMemo.expiresAt > now) {
+    return yearSettingsMemo.promise;
+  }
+  const p = axiosInstance.get('/year-settings').catch((err) => {
+    invalidateYearSettingsClientCache();
+    throw err;
+  });
+  yearSettingsMemo = { expiresAt: now + 30000, promise: p };
+  return p;
+};
+export const lockYear = (reason) => axiosInstance.post('/year-settings/lock', { reason })
+  .then((res) => { invalidateYearSettingsClientCache(); return res; });
+export const unlockYear = (reason) => axiosInstance.post('/year-settings/unlock', { reason })
+  .then((res) => { invalidateYearSettingsClientCache(); return res; });
+export const setMarksLock = (field, locked, reason) => axiosInstance.put('/year-settings/marks-locks', { field, locked, reason })
+  .then((res) => { invalidateYearSettingsClientCache(); return res; });
+export const setWeekOpen = (week, open) => axiosInstance.put('/year-settings/open-weeks', { week, open })
+  .then((res) => { invalidateYearSettingsClientCache(); return res; });
 
 // Recycle Bin (admin only on the server)
 export const getRecycleBin = () => axiosInstance.get('/internships/recycle-bin');
@@ -289,22 +315,7 @@ export const getSummaryStats = () => {
   return axiosInstance.get('/internships/stats/summary');
 };
 
-export const getAnalyticsSummary = () => {
-  return Promise.all([
-    axiosInstance.get('/analytics/companies'),
-    axiosInstance.get('/analytics/branches'),
-    axiosInstance.get('/analytics/tech-distribution'),
-  ]).then(([companies, branches, techDist]) => ({
-    data: {
-      success: true,
-      data: {
-        companies: companies.data.data,
-        branches: branches.data.data,
-        techDistribution: techDist.data.data,
-      },
-    },
-  }));
-};
+export const getAnalyticsSummary = () => axiosInstance.get('/analytics/overview');
 
 export const getTechDistribution = () => {
   return axiosInstance.get('/analytics/tech-distribution');

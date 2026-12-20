@@ -1,11 +1,12 @@
 {
   "name": "spit-internship-portal-backend",
-  "version": "1.0.0",
-  "description": "Backend API for SPIT Internship Management & Analytics Portal",
+  "version": "2.0.0",
+  "description": "Backend API for SPIT Internship Management & Analytics Portal (PostgreSQL)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "dev": "nodemon server.js",
+    "db:migrate": "node db/migrate.js"
   },
   "keywords": [],
   "author": "",
@@ -18,9 +19,9 @@
     "express-rate-limit": "^7.5.1",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^7.5.0",
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^10.3.0",
+    "pg": "https://registry.npmjs.org/pg/-/pg-8.23.1.tgz",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {

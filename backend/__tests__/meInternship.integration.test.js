@@ -1,31 +1,28 @@
 /**
  * GET /api/me/internship (ROLE_ACCESS_PLAN T6): a student's own record, group and
- * examiners. Abuse cases first: other students' data, marks before publishing,
- * fields a student has no reason to see, other roles.
+ * examiners on PostgreSQL.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  clearAllCaches,
+  seedStudents,
+  seedExaminers,
+  seedGroups,
+  query,
+  settingsRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getMentorModel } = require('../models/Mentor');
-const { getInternalMentorModel } = require('../models/InternalMentor');
-const { getYearSettingsModel } = require('../models/YearSettings');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -47,36 +44,27 @@ const app = (() => {
 const get = (id, url = '/api/me/internship') => request(app).get(url)
   .set({ Authorization: `Bearer ${jwt.sign({ sub: id, year: '2026', tv: 0 }, process.env.JWT_SECRET)}` });
 
-let mongo;
-let YearSettings;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  const Internship = getInternshipModel(db);
-  const [asha, rohan] = await Internship.create([
+  await setupTestDb();
+  const [asha, rohan] = await seedStudents('2026', [
     {
       uid: '2022300001', name: 'Asha Patil', email: 'asha@mail.com', phone: '9000000001', branch: 'COMPS',
       companyName: 'Acme', internshipTitle: 'Data intern', internshipType: 'Off-Campus', companyLocation: 'Pune',
       stipend: '20000', ctc: '12 LPA', external_marks: 81, internal_viva_marks: 33,
-      // A stale copy of the group name: the real membership is Group.students.
-      assignedGroupName: 'Group 99',
     },
     { uid: '2022300002', name: 'Rohan Shah', email: 'rohan@mail.com', companyName: 'Globex' },
     { uid: '2022300003', name: 'No Group' },
     { uid: '2022300004', name: 'Binned', deletedAt: new Date(), deletedBy: 'root' },
   ]);
-  const [lead] = await getMentorModel(db).create([{ name: 'Industry Lead', email: 'lead@company.com', phone: '9888888888' }]);
-  const [prof] = await getInternalMentorModel(db).create([{ name: 'Prof. Rao', email: 'rao@spit.ac.in', phone: '9777777777' }]);
-  await getGroupModel(db).create([
+  const [lead] = await seedExaminers('2026', 'external', [{ name: 'Industry Lead', email: 'lead@company.com', phone: '9888888888' }]);
+  const [prof] = await seedExaminers('2026', 'internal', [{ name: 'Prof. Rao', email: 'rao@spit.ac.in', phone: '9777777777' }]);
+  await seedGroups('2026', [
     { name: 'Group 7', students: [asha._id], externalMentor: lead._id, internalMentor: prof._id },
     { name: 'Group 8', students: [rohan._id], externalMentor: lead._id },
   ]);
-  YearSettings = getYearSettingsModel(db);
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 
 describe('GET /api/me/internship', () => {
@@ -126,9 +114,10 @@ describe('GET /api/me/internship', () => {
 
   it('reports a locked year, so the page can go read-only', async () => {
     expect((await get('asha')).body.data.locked).toBe(false);
-    await YearSettings.create({ key: 'default', locked: true, lockedAt: new Date(), lockedBy: 'root' });
+    await settingsRepo.setYearLock('2026', { locked: true, lockedBy: 'root' });
     expect((await get('asha')).body.data.locked).toBe(true);
-    await YearSettings.deleteMany({});
+    await query("DELETE FROM portal.year_settings WHERE year = '2026'");
+    clearAllCaches();
   });
 
   it('a binned student gets 404 NO_RECORD_THIS_YEAR', async () => {

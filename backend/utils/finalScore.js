@@ -1,25 +1,20 @@
 /**
- * The weighted final score, computed on the server (ROLE_ACCESS_PLAN R8 / T9).
+ * The weighted final score, computed on the server.
  *
- * It reproduces the office's Evaluation page (frontend EvaluationOverview.js)
- * exactly, quirks included, because the office's table and the results students
- * see must never disagree. The equivalence is tested on hundreds of generated
- * students (__tests__/finalScore.test.js). The quirks, kept on purpose:
- *  - Weekly-report and viva percentages are rounded to whole numbers *before*
- *    weighting, as the page shows and uses them.
- *  - Industry evaluator marks of 0 count as "not entered" (the database can't yet
- *    tell "not uploaded" from "scored zero": known issue #5), while a viva of 0 is 0.
- * Any missing component means no final score yet.
+ * Upgraded in PostgreSQL migration:
+ *  - Unentered marks are stored as SQL `NULL` (returned as `null`), which means
+ *    "not entered yet" across all components.
+ *  - A stored `0` is a genuine score of `0` (`0%`) across ALL components, including
+ *    `external_marks` (historical unsubmitted Mongo `0`s are converted to `NULL` on import).
+ *  - Weekly-report and viva percentages round to whole numbers before weighting.
  */
 const { DEFAULT_SETTINGS, WEIGHT_KEYS } = require('./evaluationSettings');
 
 const VIVA_MAX = 40;
 const EXTERNAL_MAX = 100;
 
-const isMissing = (value) => value === null || value === undefined;
+const isMissing = (value) => value === null || value === undefined || value === '';
 
-// Number.prototype.toFixed rounds ties up and is identical in every browser and in
-// Node (it's defined exactly by the ECMAScript spec), which is why it's reused here.
 const wholePercent = (score) => (Number.isNaN(score) ? null : Number(score.toFixed(0)));
 
 const binaryPercent = (value) => (isMissing(value) ? null : (Number(value) === 1 ? 100 : 0));
@@ -31,22 +26,17 @@ const weeklyPercent = (count, totalWeeks) => {
 };
 
 const externalPercent = (value) => {
-  if (isMissing(value) || value === 0) return null; // 0 = not entered (see above)
+  if (isMissing(value)) return null;
   const num = Number(value);
   return Number.isNaN(num) ? null : num;
 };
 
 const vivaPercent = (value) => {
-  if (isMissing(value) || value === '') return null;
+  if (isMissing(value)) return null;
   const num = Number(value);
   return Number.isNaN(num) ? null : wholePercent((num / VIVA_MAX) * 100);
 };
 
-/**
- * @param {object} student  an Internship record (only the six marks fields are read)
- * @param {{ weights?: object, totalWeeks?: number }} settings  the year's evaluation settings
- * @returns {{ components: Array, finalScore: number|null }}
- */
 const computeResults = (student, settings = {}) => {
   const weights = { ...DEFAULT_SETTINGS.weights, ...(settings.weights || {}) };
   const totalWeeks = settings.totalWeeks ?? DEFAULT_SETTINGS.totalWeeks;
@@ -76,7 +66,7 @@ const computeResults = (student, settings = {}) => {
       key: 'internal_viva_marks', label: 'Internal viva', mark: student.internal_viva_marks, outOf: VIVA_MAX,
       percent: vivaPercent(student.internal_viva_marks), weight: weights.internal_viva,
     },
-  ].map((component) => ({ ...component, mark: isMissing(component.mark) ? null : component.mark }));
+  ].map((component) => ({ ...component, mark: isMissing(component.mark) ? null : Number(component.mark) }));
 
   const complete = components.every((component) => component.percent !== null);
   const total = complete

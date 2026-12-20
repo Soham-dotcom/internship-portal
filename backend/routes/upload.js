@@ -3,37 +3,46 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const xlsx = require('xlsx');
-const mongoose = require('mongoose');
-const { getYearDb, withTransaction } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getImportBatchModel } = require('../models/ImportBatch');
-const { getMentorModel } = require('../models/Mentor');
-const { getInternalMentorModel } = require('../models/InternalMentor');
-const { getGroupModel } = require('../models/Group');
+const { isValidObjectId, withTransaction } = require('../db/connection');
+const {
+  castStudentRecord,
+  findActiveMarksByUids,
+  bulkUpdateSingleMarkByUids,
+  bulkUpsertWeeklyReportSheet,
+  loadStudentsForImportPlan,
+  applyStudentImportPlanTx,
+  getLatestImportBatch,
+  undoLatestImportBatchTx,
+} = require('../db/repositories/internshipsRepo');
+const {
+  listExaminers,
+  findExaminerById,
+  bulkUpsertExaminers,
+  deleteAllExaminersOfKind,
+  listGroupsAssignedToExaminer,
+  listAssignedExaminerGroupPairs,
+  deleteExaminerById,
+} = require('../db/repositories/groupsRepo');
 const { normalizeCompanyName } = require('../utils/companyNormalization');
 const { requireRole } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { ensureMarksWritable } = require('../middleware/locks');
 const { MARKS_IMPORTS, UID_COLUMNS, planMarksImport } = require('../utils/marksImport');
-const { planStudentImport, normalize } = require('../utils/studentImport');
+const { planStudentImport } = require('../utils/studentImport');
 const { redact } = require('../utils/redact');
 
-// Configure multer for file upload.
-// Files are held in memory and parsed by SheetJS, so an unbounded upload is a
-// direct route to exhausting the server's memory. A spreadsheet of a few thousand
-// student rows is well under 5MB.
 const ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.csv'];
 const ALLOWED_MIME_TYPES = [
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-excel',
   'text/csv',
-  'application/octet-stream', // some browsers send this for .xlsx
+  'application/octet-stream',
 ];
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB
+    fileSize: 5 * 1024 * 1024,
     files: 1,
   },
   fileFilter: (req, file, cb) => {
@@ -48,10 +57,6 @@ const upload = multer({
   },
 });
 
-/**
- * Turns multer's own errors (size limit, rejected type) into clean 400 responses
- * instead of letting them fall through as a 500.
- */
 const handleUpload = (field) => (req, res, next) => {
   upload.single(field)(req, res, (err) => {
     if (!err) return next();
@@ -98,77 +103,57 @@ const parseIntSafe = (value) => {
 
 const hasAnyColumn = (headers, options) => options.some((key) => headers.has(normalizeKey(key)));
 
-const getModels = (req) => {
-  const db = getYearDb(req.year);
-  return {
-    Internship: getInternshipModel(db),
-    Mentor: getMentorModel(db),
-    InternalMentor: getInternalMentorModel(db),
-    Group: getGroupModel(db),
-    ImportBatch: getImportBatchModel(db),
-  };
-};
-
-// POST upload Excel file
+// POST upload Excel file (parse only)
 router.post('/excel', handleUpload('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No file uploaded' });
     }
 
-    // Parse Excel file
     const workbook = xlsx.read(req.file.buffer, { type: 'buffer' });
     const sheetName = workbook.SheetNames[0];
     const sheet = workbook.Sheets[sheetName];
     const data = xlsx.utils.sheet_to_json(sheet);
 
-    // Map Excel data to Internship schema - Handle multiple formats
-    const internships = data.map(row => {
+    const internships = data.map((row) => {
       const companyName = row['8th Sem Internship Offer'] || row['Company Name'] || row['companyName'] || row['Placement Offer'] || '';
       return {
-      email: row['Institute Email ID'] || row['Personal Email ID'] || row['Email'] || row['email'] || '',
-      name: row['Name'] || row['name'] || '',
-      uid: row['UID'] || row['uid'] || '',
-      branch: row['Branch'] || row['branch'] || '',
-      internshipType: row['Internship Type'] || row['internshipType'] || '8th Sem',
-      companyName,
-      standardized_company_name: normalizeCompanyName(companyName),
-      externalMentorName: row['External Mentor Name'] || row['externalMentorName'] || '',
-      startDate: row['Start Date'] || row['startDate'] || new Date(),
-      endDate: row['End Date'] || row['endDate'] || new Date(),
-      documentLink: row['8th Sem Internship Offer Letter'] || row['Document Link'] || row['documentLink'] || '',
-      companyLocation: row['Company Location'] || row['companyLocation'] || '',
-      internshipTitle: row['Role'] || row['Internship Title'] || row['internshipTitle'] || row['Profile'] || row['profile'] || '',
-      profile: row['Profile'] || row['profile'] || row['Tech/Non-Tech'] || row['Tech Non Tech'] || row['Role Type'] || row['role type'] || '',
-      stipend: row['8th Sem Internship Stipend'] || row['Stipend'] || row['stipend'] || '',
-      gender: row['Gender'] || row['gender'] || '',
-      phone: row['Mobile No.'] || row['Phone'] || row['phone'] || '',
-      ctc: row['CTC (LPA)'] || row['CTC'] || row['ctc'] || '',
-      placementOffer: row['Placement Offer'] || row['placementOffer'] || '',
-      remarks: row['Remarks'] || row['remarks'] || '',
-      submittedAt: row['Submitted At'] || new Date()
-    };
+        email: row['Institute Email ID'] || row['Personal Email ID'] || row['Email'] || row['email'] || '',
+        name: row['Name'] || row['name'] || '',
+        uid: row['UID'] || row['uid'] || '',
+        branch: row['Branch'] || row['branch'] || '',
+        internshipType: row['Internship Type'] || row['internshipType'] || '8th Sem',
+        companyName,
+        standardized_company_name: normalizeCompanyName(companyName),
+        externalMentorName: row['External Mentor Name'] || row['externalMentorName'] || '',
+        startDate: row['Start Date'] || row['startDate'] || new Date(),
+        endDate: row['End Date'] || row['endDate'] || new Date(),
+        documentLink: row['8th Sem Internship Offer Letter'] || row['Document Link'] || row['documentLink'] || '',
+        companyLocation: row['Company Location'] || row['companyLocation'] || '',
+        internshipTitle: row['Role'] || row['Internship Title'] || row['internshipTitle'] || row['Profile'] || row['profile'] || '',
+        profile: row['Profile'] || row['profile'] || row['Tech/Non-Tech'] || row['Tech Non Tech'] || row['Role Type'] || row['role type'] || '',
+        stipend: row['8th Sem Internship Stipend'] || row['Stipend'] || row['stipend'] || '',
+        gender: row['Gender'] || row['gender'] || '',
+        phone: row['Mobile No.'] || row['Phone'] || row['phone'] || '',
+        ctc: row['CTC (LPA)'] || row['CTC'] || row['ctc'] || '',
+        placementOffer: row['Placement Offer'] || row['placementOffer'] || '',
+        remarks: row['Remarks'] || row['remarks'] || '',
+        submittedAt: row['Submitted At'] || new Date(),
+      };
     });
 
-    res.json({
+    return res.json({
       success: true,
       message: 'File parsed successfully',
       data: internships,
-      count: internships.length
+      count: internships.length,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// POST evaluation: the five single-field marks imports
-// (meeting attendance, final report, external marks, external viva, internal viva).
-//
-// All-or-nothing on values: if ANY row holds an invalid mark, the whole file is
-// rejected and nothing changes, so a sheet with one typo never half-updates a class.
-// UIDs not found in this year are skipped and reported, because evaluation sheets
-// often include students from other lists. Every changed mark is audited with its
-// old and new value.
+// POST evaluation: five single-field marks imports (set-based UNNEST update)
 Object.entries(MARKS_IMPORTS).forEach(([type, config]) => {
   router.post(
     `/evaluation/${type}`,
@@ -176,7 +161,6 @@ Object.entries(MARKS_IMPORTS).forEach(([type, config]) => {
     audit(`marks-import.${type}`, (req, res) => res.locals.auditDetails || {}),
     async (req, res, next) => {
       try {
-        const { Internship } = getModels(req);
         if (!req.file) {
           return res.status(400).json({ success: false, message: 'No file uploaded' });
         }
@@ -206,8 +190,8 @@ Object.entries(MARKS_IMPORTS).forEach(([type, config]) => {
         }
 
         const uids = plan.updates.map((u) => u.uid);
-        const existing = await Internship.find({ uid: { $in: uids } }).select(`uid ${config.field}`).lean();
-        const current = new Map(existing.map((doc) => [doc.uid, doc[config.field]]));
+        const existing = await findActiveMarksByUids(req.year, uids, config.field);
+        const current = new Map(existing.map((doc) => [doc.uid, doc.val]));
 
         const notFound = uids.filter((uid) => !current.has(uid));
         const changes = plan.updates
@@ -215,9 +199,7 @@ Object.entries(MARKS_IMPORTS).forEach(([type, config]) => {
           .map((u) => ({ uid: u.uid, from: current.get(u.uid) ?? null, to: u.value }));
 
         if (changes.length > 0) {
-          await Internship.bulkWrite(changes.map((c) => ({
-            updateOne: { filter: { uid: c.uid }, update: { $set: { [config.field]: c.to } } },
-          })));
+          await bulkUpdateSingleMarkByUids(req.year, config.field, changes);
         }
 
         res.locals.auditDetails = {
@@ -249,17 +231,15 @@ Object.entries(MARKS_IMPORTS).forEach(([type, config]) => {
       } catch (error) {
         return next(error);
       }
-    }
+    },
   );
 });
 
-
-// POST evaluation: weekly reports (merge)
+// POST evaluation: weekly reports (set-based single-transaction UNNEST merge)
 router.post('/evaluation/weekly-reports', handleUpload('file'), audit('marks-import.weekly-reports', (req, res) => ({
   updated: res.locals.weeklyUpdated,
 })), async (req, res) => {
   try {
-    const { Internship } = getModels(req);
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No file uploaded' });
     }
@@ -276,7 +256,7 @@ router.post('/evaluation/weekly-reports', handleUpload('file'), audit('marks-imp
     if (missing.length > 0) {
       return res.status(400).json({
         success: false,
-        message: `Missing required columns: ${missing.join(', ')}`
+        message: `Missing required columns: ${missing.join(', ')}`,
       });
     }
     const hasAnyWeek = Array.from({ length: weeks }, (_, i) => `week${i + 1}`)
@@ -284,59 +264,43 @@ router.post('/evaluation/weekly-reports', handleUpload('file'), audit('marks-imp
     if (!hasAnyWeek) {
       return res.status(400).json({
         success: false,
-        message: `Missing required week columns (week1..week${weeks})`
+        message: `Missing required week columns (week1..week${weeks})`,
       });
     }
 
-    let updated = 0;
     let skipped = 0;
     const errors = [];
+    const candidates = [];
 
     for (let i = 0; i < rows.length; i += 1) {
       const row = getRowMap(rows[i]);
-      const uid = row['uid'] || row['roll no'] || row['rollno'] || row['student uid'] || '';
+      const rawUid = row.uid || row['roll no'] || row.rollno || row['student uid'] || '';
+      const uid = String(rawUid).trim();
       if (!uid) {
         skipped += 1;
         errors.push(`Row ${i + 1}: Missing UID`);
         continue;
       }
 
-      const student = await Internship.findOne({ uid: String(uid).trim() }).select('weekly_report_data');
-      if (!student) {
-        skipped += 1;
-        errors.push(`UID ${uid}: Not found`);
-        continue;
-      }
-
-      const existing = student.weekly_report_data || {};
-      const merged = { ...existing };
-      let anyUpdate = false;
-
+      const weekValues = {};
       for (let w = 1; w <= weeks; w += 1) {
         const key = `week${w}`;
         const value = row[key] ?? row[`week ${w}`] ?? row[`week_${w}`] ?? '';
         const text = String(value || '').trim();
-        if (text) {
-          merged[key] = text;
-          anyUpdate = true;
-        }
+        if (text) weekValues[w] = text;
       }
 
-      if (!anyUpdate) {
+      if (Object.keys(weekValues).length === 0) {
         skipped += 1;
         errors.push(`UID ${uid}: No week data found`);
         continue;
       }
-
-      const completed = Object.values(merged).filter(v => String(v || '').trim()).length;
-
-      await Internship.updateOne(
-        { uid: String(uid).trim() },
-        { $set: { weekly_report_data: merged, weekly_reports_completed: completed } }
-      );
-
-      updated += 1;
+      candidates.push({ uid, weekValues });
     }
+
+    const { updated, notFoundUids } = await bulkUpsertWeeklyReportSheet(req.year, candidates);
+    skipped += notFoundUids.length;
+    for (const nf of notFoundUids) errors.push(`UID ${nf}: Not found`);
 
     res.locals.weeklyUpdated = updated;
     return res.json({
@@ -346,44 +310,19 @@ router.post('/evaluation/weekly-reports', handleUpload('file'), audit('marks-imp
       updated,
       skipped,
       weeks,
-      errors: errors.length > 0 ? errors.slice(0, 10) : undefined
+      errors: errors.length > 0 ? errors.slice(0, 10) : undefined,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// Turns a sheet row into the values the database would store, or explains why it can't.
-const castStudent = (Internship) => (record) => {
-  const doc = new Internship(record);
-  const invalid = doc.validateSync(Object.keys(record));
-  if (invalid) {
-    const reasons = Object.values(invalid.errors).map((e) => (
-      e.kind === 'enum'
-        ? `${e.path} "${e.value}" is not one of the allowed values`
-        : `${e.path} "${e.value}" is not a valid ${String(e.kind).toLowerCase()}`
-    ));
-    return { values: null, error: reasons.join('; ') };
-  }
-  return { values: Object.fromEntries(Object.keys(record).map((key) => [key, doc.get(key)])), error: null };
-};
-
 const IMPORT_LIST_LIMIT = 200;
 const summarizeRows = (rows) => rows.slice(0, IMPORT_LIST_LIMIT).map(({ row, uid, name, diffs }) => (
   diffs ? { row, uid, name, diffs } : { row, uid, name }
 ));
 
-// POST import student records
-//
-//   { internships: [...], mode: 'add-only' | 'update', dryRun: true|false, acceptErrors }
-//
-// Always preview first (dryRun: true): it reports new students, existing students
-// whose details differ (field by field, before → after), unchanged rows, students
-// in the Recycle Bin, and rows with errors, without writing anything. Applying
-// (dryRun: false) recomputes the same plan and writes it in ONE transaction,
-// together with an ImportBatch record that makes the import undoable.
-//
-// "add-only" (default) never modifies existing students. Blank cells never erase data.
+// POST import student records (preview -> apply in one transaction -> undoable)
 router.post('/import', audit('internships.bulk-import', (req, res) => res.locals.auditDetails || {
   recordCount: Array.isArray(req.body?.internships) ? req.body.internships.length : 0,
 }), async (req, res, next) => {
@@ -396,27 +335,18 @@ router.post('/import', audit('internships.bulk-import', (req, res) => res.locals
     return res.status(400).json({ success: false, message: 'mode must be "add-only" or "update".' });
   }
 
-  // The standardized company name is always derived here, never trusted from the client.
   const records = internships.map((record) => {
     const { standardized_company_name: ignored, ...rest } = record || {};
     return rest.companyName ? { ...rest, standardized_company_name: normalizeCompanyName(rest.companyName) } : rest;
   });
   const uids = [...new Set(records.map((r) => String(r.uid ?? '').trim()).filter(Boolean))];
 
-  const buildPlan = async (session) => {
-    const { Internship } = getModels(req);
-    const [active, binnedDocs] = await Promise.all([
-      Internship.find({ uid: { $in: uids } }).lean().session(session),
-      Internship.find({ uid: { $in: uids }, deletedAt: { $ne: null } })
-        .setOptions({ withDeleted: true })
-        .select('uid')
-        .lean()
-        .session(session),
-    ]);
+  const buildPlan = async (client) => {
+    const { active, binnedUids } = await loadStudentsForImportPlan(req.year, uids, client);
     return planStudentImport(records, {
       existing: new Map(active.map((doc) => [doc.uid, doc])),
-      binned: new Set(binnedDocs.map((doc) => doc.uid)),
-      cast: castStudent(Internship),
+      binned: new Set(binnedUids),
+      cast: castStudentRecord,
       mode,
     });
   };
@@ -447,48 +377,18 @@ router.post('/import', audit('internships.bulk-import', (req, res) => res.locals
       });
     }
 
-    const outcome = await withTransaction(async (session) => {
-      const { Internship, ImportBatch } = getModels(req);
-      const plan = await buildPlan(session);
-
+    const outcome = await withTransaction(async (client) => {
+      const plan = await buildPlan(client);
       if (plan.errors.length > 0 && !acceptErrors) {
         return { plan, refused: true };
       }
-
-      const inserted = plan.toInsert.length > 0
-        ? await Internship.insertMany(
-          // Same default the import page used to apply for rows without a type.
-          plan.toInsert.map(({ values }) => ({ internshipType: '8th Sem', ...values })),
-          { session }
-        )
-        : [];
-
-      if (plan.toUpdate.length > 0) {
-        await Internship.bulkWrite(plan.toUpdate.map(({ _id, writes }) => ({
-          updateOne: {
-            filter: { _id, deletedAt: null },
-            update: { $set: Object.fromEntries(writes.map(({ field, to }) => [field, to])) },
-          },
-        })), { session });
-      }
-
-      const counts = {
-        inserted: inserted.length,
-        updated: plan.toUpdate.length,
-        unchanged: plan.unchanged.length,
-        skipped: plan.changedButSkipped.length + plan.inRecycleBin.length + plan.errors.length,
-      };
-      const [batch] = await ImportBatch.create([{
-        createdBy: req.user?.username || 'unknown',
+      const applied = await applyStudentImportPlanTx(req.year, {
+        plan,
         mode,
-        insertedIds: inserted.map((doc) => doc._id),
-        // Every written field (including derived ones), so undo restores all of them.
-        updates: plan.toUpdate.map(({ _id, uid, writes }) => ({ internshipId: _id, uid, diffs: writes })),
-        counts,
-      }], { session });
-
-      return { plan, batch, counts };
-    });
+        createdBy: req.user?.username || 'unknown',
+      }, client);
+      return { plan, ...applied };
+    }, { year: req.year });
 
     if (outcome.refused) {
       return res.status(400).json({
@@ -520,84 +420,26 @@ router.post('/import', audit('internships.bulk-import', (req, res) => res.locals
   }
 });
 
-// GET the most recent import, so the page can offer "Undo".
+// GET the most recent import
 router.get('/import/latest', async (req, res, next) => {
   try {
-    const { ImportBatch } = getModels(req);
-    const batch = await ImportBatch.findOne().sort({ createdAt: -1 }).select('-updates -insertedIds').lean();
+    const batch = await getLatestImportBatch(req.year, { includeChanges: false });
     return res.json({ success: true, data: batch || null });
   } catch (error) {
     return next(error);
   }
 });
 
-// POST undo an import (only the most recent one)
-//
-// Students the import created go to the Recycle Bin (so even an undo is reversible).
-// Fields it changed are put back to their old values, but ONLY where the value is
-// still what the import wrote: if someone edited a field since, their edit is kept
-// and reported as a conflict instead of being silently overwritten.
+// POST undo the most recent import
 router.post('/import/:batchId/undo', audit('internships.bulk-import-undo', (req, res) => res.locals.auditDetails || {
   batchId: req.params.batchId,
 }), async (req, res, next) => {
   try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.batchId)) {
+    if (!isValidObjectId(req.params.batchId)) {
       return res.status(400).json({ success: false, message: 'Invalid import id' });
     }
 
-    const outcome = await withTransaction(async (session) => {
-      const { Internship, ImportBatch } = getModels(req);
-      const latest = await ImportBatch.findOne().sort({ createdAt: -1 }).session(session);
-      if (!latest || String(latest._id) !== req.params.batchId) {
-        return { error: 'Only the most recent import can be undone.' };
-      }
-      if (latest.undoneAt) {
-        return { error: 'This import has already been undone.' };
-      }
-
-      const actor = req.user?.username || 'unknown';
-      const removed = await Internship.updateMany(
-        { _id: { $in: latest.insertedIds } },
-        { $set: { deletedAt: new Date(), deletedBy: `undo import (${actor})` } },
-        { session }
-      );
-
-      const current = await Internship.find({ _id: { $in: latest.updates.map((u) => u.internshipId) } })
-        .lean()
-        .session(session);
-      const byId = new Map(current.map((doc) => [String(doc._id), doc]));
-
-      let reverted = 0;
-      const conflicts = [];
-      const ops = [];
-      for (const update of latest.updates) {
-        const doc = byId.get(String(update.internshipId));
-        if (!doc) {
-          conflicts.push(`${update.uid}: no longer exists`);
-          continue;
-        }
-        const restore = {};
-        for (const { field, from, to } of update.diffs) {
-          if (normalize(doc[field]) === normalize(to)) {
-            restore[field] = from;
-          } else {
-            conflicts.push(`${update.uid}: ${field} was edited after the import, kept the newer value`);
-          }
-        }
-        if (Object.keys(restore).length > 0) {
-          ops.push({ updateOne: { filter: { _id: doc._id }, update: { $set: restore } } });
-          reverted += 1;
-        }
-      }
-      if (ops.length > 0) await Internship.bulkWrite(ops, { session });
-
-      latest.undoneAt = new Date();
-      latest.undoneBy = actor;
-      await latest.save({ session });
-
-      return { removed: removed.modifiedCount, reverted, conflicts };
-    });
-
+    const outcome = await undoLatestImportBatchTx(req.year, req.params.batchId, req.user?.username || 'unknown');
     if (outcome.error) {
       return res.status(409).json({ success: false, message: outcome.error });
     }
@@ -618,34 +460,28 @@ router.post('/import/:batchId/undo', audit('internships.bulk-import-undo', (req,
   }
 });
 
-
 // GET download template Excel
 router.get('/template', (req, res) => {
   try {
-    // Fictional example row. Never put a real student's details in the template:
-    // it is downloadable by every user and lives in the repository.
-    const template = [
-      {
-        'Email': 'firstname.lastname@example.com',
-        'Name': 'Sample Student',
-        'UID': '2026000001',
-        'Branch': 'EXTC',
-        'Internship Type': 'Off-Campus',
-        'Company Name': 'Example Technologies',
-        'External Mentor Name': 'Sample Mentor',
-        'Start Date': '2026-01-05',
-        'End Date': '2026-06-30',
-        'Document Link': 'https://example.com/offer-letter.pdf',
-        'Company Location': 'Mumbai',
-        'Internship Title': 'Software Development Intern',
-        'Remarks': '',
-      }
-    ];
+    const template = [{
+      Email: 'firstname.lastname@example.com',
+      Name: 'Sample Student',
+      UID: '2026000001',
+      Branch: 'EXTC',
+      'Internship Type': 'Off-Campus',
+      'Company Name': 'Example Technologies',
+      'External Mentor Name': 'Sample Mentor',
+      'Start Date': '2026-01-05',
+      'End Date': '2026-06-30',
+      'Document Link': 'https://example.com/offer-letter.pdf',
+      'Company Location': 'Mumbai',
+      'Internship Title': 'Software Development Intern',
+      Remarks: '',
+    }];
 
     const ws = xlsx.utils.json_to_sheet(template);
     const wb = xlsx.utils.book_new();
     xlsx.utils.book_append_sheet(wb, ws, 'Internships');
-
     const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
 
     res.setHeader('Content-Disposition', 'attachment; filename=internship_template.xlsx');
@@ -656,197 +492,79 @@ router.get('/template', (req, res) => {
   }
 });
 
-// POST import mentors from Excel
-router.post('/mentors', audit('mentors.import-external', (req) => ({ rows: Array.isArray(req.body?.mentors) ? req.body.mentors.length : 0 })), async (req, res) => {
+const importMentorBatchHandler = (kind, label) => async (req, res) => {
   try {
-    const { Mentor } = getModels(req);
-    const { mentors } = req.body;
-
-
+    const { mentors } = req.body || {};
     if (!mentors || !Array.isArray(mentors)) {
       return res.status(400).json({ success: false, message: 'Invalid data format' });
     }
 
-    let insertedCount = 0;
-    let updatedCount = 0;
+    const valid = [];
     let failedCount = 0;
     const errors = [];
-
-    for (const mentorData of mentors) {
-      try {
-        if (!mentorData.name || !mentorData.email) {
-          failedCount++;
-          errors.push(`Missing name or email - record skipped`);
-          continue;
-        }
-
-        // UPSERT: Update if exists (by email), Insert if new
-        const result = await Mentor.findOneAndUpdate(
-          { email: mentorData.email },
-          { $set: mentorData },
-          {
-            new: true,
-            upsert: true,
-            runValidators: true
-          }
-        );
-
-        // Check if it was an insert or update
-        if (result.createdAt && result.updatedAt &&
-          Math.abs(new Date(result.createdAt) - new Date(result.updatedAt)) < 1000) {
-          insertedCount++;
-        } else {
-          updatedCount++;
-        }
-      } catch (error) {
-        console.error('[mentor import] row failed:', redact(error.message));
-        failedCount++;
-        errors.push(`${mentorData.email}: ${error.message}`);
+    for (const m of mentors) {
+      if (!m?.name || !m?.email) {
+        failedCount += 1;
+        errors.push('Missing name or email - record skipped');
+      } else {
+        valid.push(m);
       }
     }
 
-    const totalProcessed = insertedCount + updatedCount;
+    const { inserted, updated } = await bulkUpsertExaminers(req.year, kind, valid);
+    const totalProcessed = inserted + updated;
 
-
-    res.json({
+    return res.json({
       success: true,
-      message: `Processed ${totalProcessed} of ${mentors.length} mentors. ${insertedCount} new, ${updatedCount} updated${failedCount > 0 ? `, ${failedCount} failed` : ''}`,
-      inserted: insertedCount,
-      updated: updatedCount,
+      message: `Processed ${totalProcessed} of ${mentors.length} ${label}. ${inserted} new, ${updated} updated${failedCount > 0 ? `, ${failedCount} failed` : ''}`,
+      inserted,
+      updated,
       failed: failedCount,
       total: mentors.length,
-      errors: errors.length > 0 ? errors.slice(0, 10) : undefined
+      errors: errors.length > 0 ? errors.slice(0, 10) : undefined,
     });
   } catch (error) {
-    console.error('[mentor import] failed:', redact(error.message));
-    res.status(500).json({ success: false, message: error.message });
+    console.error(`[${kind} mentor import] failed:`, redact(error.message));
+    return res.status(500).json({ success: false, message: error.message });
   }
-});
+};
 
-// POST import INTERNAL mentors from Excel
-router.post('/internal-mentors', audit('mentors.import-internal', (req) => ({ rows: Array.isArray(req.body?.mentors) ? req.body.mentors.length : 0 })), async (req, res) => {
-  try {
-    const { InternalMentor } = getModels(req);
-    const { mentors } = req.body;
+router.post('/mentors', audit('mentors.import-external', (req) => ({
+  rows: Array.isArray(req.body?.mentors) ? req.body.mentors.length : 0,
+})), importMentorBatchHandler('external', 'mentors'));
 
+router.post('/internal-mentors', audit('mentors.import-internal', (req) => ({
+  rows: Array.isArray(req.body?.mentors) ? req.body.mentors.length : 0,
+})), importMentorBatchHandler('internal', 'internal mentors'));
 
-    if (!mentors || !Array.isArray(mentors)) {
-      return res.status(400).json({ success: false, message: 'Invalid data format' });
-    }
-
-    let insertedCount = 0;
-    let updatedCount = 0;
-    let failedCount = 0;
-    const errors = [];
-
-    for (const mentorData of mentors) {
-      try {
-        if (!mentorData.name || !mentorData.email) {
-          failedCount++;
-          errors.push(`Missing name or email - record skipped`);
-          continue;
-        }
-
-        // UPSERT: Update if exists (by email), Insert if new
-        const result = await InternalMentor.findOneAndUpdate(
-          { email: mentorData.email },
-          { $set: mentorData },
-          {
-            new: true,
-            upsert: true,
-            setDefaultsOnInsert: true
-          }
-        );
-
-        // Check if it was an insert or update
-        const existingCount = await InternalMentor.countDocuments({ email: mentorData.email });
-        if (existingCount === 1 && !result.createdAt) {
-          insertedCount++;
-        } else {
-          updatedCount++;
-        }
-      } catch (error) {
-        console.error('[internal mentor import] row failed:', redact(error.message));
-        failedCount++;
-        errors.push(`${mentorData.email}: ${error.message}`);
-      }
-    }
-
-    const totalProcessed = insertedCount + updatedCount;
-
-
-    res.json({
-      success: true,
-      message: `Processed ${totalProcessed} of ${mentors.length} internal mentors. ${insertedCount} new, ${updatedCount} updated${failedCount > 0 ? `, ${failedCount} failed` : ''}`,
-      inserted: insertedCount,
-      updated: updatedCount,
-      failed: failedCount,
-      total: mentors.length,
-      errors: errors.length > 0 ? errors.slice(0, 10) : undefined
-    });
-  } catch (error) {
-    console.error('[internal mentor import] failed:', redact(error.message));
-    res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-// GET all mentors
 router.get('/mentors', async (req, res) => {
   try {
-    const { Mentor } = getModels(req);
-    const mentors = await Mentor.find().sort({ name: 1 });
-    res.json({
-      success: true,
-      data: mentors,
-      count: mentors.length
-    });
+    const mentors = await listExaminers(req.year, 'external');
+    res.json({ success: true, data: mentors, count: mentors.length });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// GET all INTERNAL mentors
 router.get('/internal-mentors', async (req, res) => {
   try {
-    const { InternalMentor } = getModels(req);
-    const mentors = await InternalMentor.find().sort({ name: 1 });
-    res.json({
-      success: true,
-      data: mentors,
-      count: mentors.length
-    });
+    const mentors = await listExaminers(req.year, 'internal');
+    res.json({ success: true, data: mentors, count: mentors.length });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// GET mentor template
-router.get('/mentor-template', (req, res) => {
+const sendExternalMentorTemplate = (req, res) => {
   try {
     const template = [
-      {
-        'Name': 'Dr. John Doe (External)',
-        'Email': 'john.doe@example.com',
-        'Phone': '9876543210'
-      },
-      {
-        'Name': 'Prof. Jane Smith (External)',
-        'Email': 'jane.smith@example.com',
-        'Phone': '9876543211'
-      },
-      {
-        'Name': 'Dr. Ramesh Kumar (External)',
-        'Gmail': 'ramesh.kumar@gmail.com',
-        'Phone': '9876543212'
-      }
+      { Name: 'Dr. John Doe (External)', Email: 'john.doe@example.com', Phone: '9876543210' },
+      { Name: 'Prof. Jane Smith (External)', Email: 'jane.smith@example.com', Phone: '9876543211' },
+      { Name: 'Dr. Ramesh Kumar (External)', Gmail: 'ramesh.kumar@gmail.com', Phone: '9876543212' },
     ];
-
     const ws = xlsx.utils.json_to_sheet(template);
     const wb = xlsx.utils.book_new();
-
-    // Add a note about column names
     xlsx.utils.book_append_sheet(wb, ws, 'External Mentors');
-
     const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
 
     res.setHeader('Content-Disposition', 'attachment; filename=external_mentor_template.xlsx');
@@ -855,35 +573,21 @@ router.get('/mentor-template', (req, res) => {
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
-});
+};
 
-// GET INTERNAL mentor template
+router.get('/mentor-template', sendExternalMentorTemplate);
+router.get('/external-mentor-template', sendExternalMentorTemplate);
+
 router.get('/internal-mentor-template', (req, res) => {
   try {
     const template = [
-      {
-        'Name': 'Dr. Internal Mentor 1',
-        'Email': 'internal1@college.edu',
-        'Phone': '9876543201'
-      },
-      {
-        'Name': 'Prof. Internal Mentor 2',
-        'Email': 'internal2@college.edu',
-        'Phone': '9876543202'
-      },
-      {
-        'Name': 'Dr. Internal Mentor 3',
-        'Gmail': 'internal3@gmail.com',
-        'Phone': '9876543203'
-      }
+      { Name: 'Dr. Internal Mentor 1', Email: 'internal1@college.edu', Phone: '9876543201' },
+      { Name: 'Prof. Internal Mentor 2', Email: 'internal2@college.edu', Phone: '9876543202' },
+      { Name: 'Dr. Internal Mentor 3', Gmail: 'internal3@gmail.com', Phone: '9876543203' },
     ];
-
     const ws = xlsx.utils.json_to_sheet(template);
     const wb = xlsx.utils.book_new();
-
-    // Add a note about column names
     xlsx.utils.book_append_sheet(wb, ws, 'Internal Mentors');
-
     const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
 
     res.setHeader('Content-Disposition', 'attachment; filename=internal_mentor_template.xlsx');
@@ -894,141 +598,92 @@ router.get('/internal-mentor-template', (req, res) => {
   }
 });
 
-// DELETE a single mentor by ID
 router.delete('/mentors/:id', audit('mentors.delete-external', (req, res) => res.locals.auditDetails || { mentorId: req.params.id }), async (req, res) => {
   try {
-    const { Mentor, Group } = getModels(req);
-    const mentorId = req.params.id;
-
-    // Check if mentor exists
-    const mentor = await Mentor.findById(mentorId);
+    const mentor = await findExaminerById(req.year, 'external', req.params.id);
     if (!mentor) {
-      return res.status(404).json({
-        success: false,
-        message: 'Mentor not found'
-      });
+      return res.status(404).json({ success: false, message: 'Mentor not found' });
     }
-
-    // Check if mentor is assigned to any groups
-    const assignedGroups = await Group.find({ externalMentor: mentorId });
-
+    const assignedGroups = await listGroupsAssignedToExaminer(req.year, 'external', req.params.id);
     if (assignedGroups.length > 0) {
       return res.status(400).json({
         success: false,
         message: `Cannot delete mentor. They are assigned to ${assignedGroups.length} group(s). Please unassign them first.`,
-        assignedGroups: assignedGroups.map(g => g.name)
+        assignedGroups: assignedGroups.map((g) => g.name),
       });
     }
-
-    // Delete the mentor
-    await Mentor.findByIdAndDelete(mentorId);
-    res.locals.auditDetails = { mentorId, name: mentor.name, email: mentor.email };
-
-    res.json({
-      success: true,
-      message: `Mentor "${mentor.name}" deleted successfully`
-    });
+    await deleteExaminerById(req.year, 'external', req.params.id);
+    res.locals.auditDetails = { mentorId: req.params.id, name: mentor.name, email: mentor.email };
+    return res.json({ success: true, message: `Mentor "${mentor.name}" deleted successfully` });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// DELETE all mentors — admin only, removes the entire external mentor directory.
 router.delete('/mentors', requireRole('admin'), audit('mentors.delete-all-external'), async (req, res) => {
   try {
-    const { Mentor, Group } = getModels(req);
-    // Check if any mentors are assigned to groups
-    const assignedMentors = await Group.find({ externalMentor: { $ne: null } }).populate('externalMentor');
-
-    if (assignedMentors.length > 0) {
-      const uniqueMentors = [...new Set(assignedMentors.map(g => g.externalMentor?.name).filter(Boolean))];
+    const assigned = await listAssignedExaminerGroupPairs(req.year, 'external');
+    if (assigned.length > 0) {
+      const uniqueMentors = [...new Set(assigned.map((g) => g.mentor_name).filter(Boolean))];
       return res.status(400).json({
         success: false,
-        message: `Cannot delete all mentors. ${assignedMentors.length} group(s) still have assigned mentors. Please unassign all groups first.`,
-        assignedMentorNames: uniqueMentors
+        message: `Cannot delete all mentors. ${assigned.length} group(s) still have assigned mentors. Please unassign all groups first.`,
+        assignedMentorNames: uniqueMentors,
       });
     }
-
-    // Delete all mentors
-    const result = await Mentor.deleteMany({});
-
-    res.json({
+    const result = await deleteAllExaminersOfKind(req.year, 'external');
+    return res.json({
       success: true,
       message: `Successfully deleted ${result.deletedCount} mentor(s)`,
-      deletedCount: result.deletedCount
+      deletedCount: result.deletedCount,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// DELETE a single INTERNAL mentor by ID
 router.delete('/internal-mentors/:id', audit('mentors.delete-internal', (req, res) => res.locals.auditDetails || { mentorId: req.params.id }), async (req, res) => {
   try {
-    const { InternalMentor, Group } = getModels(req);
-    const mentorId = req.params.id;
-
-    // Check if mentor exists
-    const mentor = await InternalMentor.findById(mentorId);
+    const mentor = await findExaminerById(req.year, 'internal', req.params.id);
     if (!mentor) {
-      return res.status(404).json({
-        success: false,
-        message: 'Internal mentor not found'
-      });
+      return res.status(404).json({ success: false, message: 'Internal mentor not found' });
     }
-
-    // Check if mentor is assigned to any groups
-    const assignedGroups = await Group.find({ internalMentor: mentorId });
-
+    const assignedGroups = await listGroupsAssignedToExaminer(req.year, 'internal', req.params.id);
     if (assignedGroups.length > 0) {
       return res.status(400).json({
         success: false,
         message: `Cannot delete internal mentor. They are assigned to ${assignedGroups.length} group(s). Please unassign them first.`,
-        assignedGroups: assignedGroups.map(g => g.name)
+        assignedGroups: assignedGroups.map((g) => g.name),
       });
     }
-
-    // Delete the mentor
-    await InternalMentor.findByIdAndDelete(mentorId);
-    res.locals.auditDetails = { mentorId, name: mentor.name, email: mentor.email };
-
-    res.json({
-      success: true,
-      message: `Internal mentor "${mentor.name}" deleted successfully`
-    });
+    await deleteExaminerById(req.year, 'internal', req.params.id);
+    res.locals.auditDetails = { mentorId: req.params.id, name: mentor.name, email: mentor.email };
+    return res.json({ success: true, message: `Internal mentor "${mentor.name}" deleted successfully` });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// DELETE all INTERNAL mentors — admin only, removes the entire internal mentor directory.
 router.delete('/internal-mentors', requireRole('admin'), audit('mentors.delete-all-internal'), async (req, res) => {
   try {
-    const { InternalMentor, Group } = getModels(req);
-    // Check if any mentors are assigned to groups
-    const assignedMentors = await Group.find({ internalMentor: { $ne: null } }).populate('internalMentor');
-
-    if (assignedMentors.length > 0) {
-      const uniqueMentors = [...new Set(assignedMentors.map(g => g.internalMentor?.name).filter(Boolean))];
+    const assigned = await listAssignedExaminerGroupPairs(req.year, 'internal');
+    if (assigned.length > 0) {
+      const uniqueMentors = [...new Set(assigned.map((g) => g.mentor_name).filter(Boolean))];
       return res.status(400).json({
         success: false,
-        message: `Cannot delete all internal mentors. ${assignedMentors.length} group(s) still have assigned internal mentors. Please unassign all groups first.`,
-        assignedMentorNames: uniqueMentors
+        message: `Cannot delete all internal mentors. ${assigned.length} group(s) still have assigned internal mentors. Please unassign all groups first.`,
+        assignedMentorNames: uniqueMentors,
       });
     }
-
-    // Delete all internal mentors
-    const result = await InternalMentor.deleteMany({});
-
-    res.json({
+    const result = await deleteAllExaminersOfKind(req.year, 'internal');
+    return res.json({
       success: true,
       message: `Successfully deleted ${result.deletedCount} internal mentor(s)`,
-      deletedCount: result.deletedCount
+      deletedCount: result.deletedCount,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: error.message });
   }
 });
 
 module.exports = router;
-

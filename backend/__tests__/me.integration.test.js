@@ -1,31 +1,23 @@
 /**
- * GET /api/me and the account → record link (ROLE_ACCESS_PLAN R3).
- *
- * Accounts link by natural key (a student's UID, an evaluator's email), resolved
- * in the selected year's database on every request, so re-imports and new years
- * never break the link.
+ * GET /api/me and the account -> record link (ROLE_ACCESS_PLAN R3) on PostgreSQL.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  seedStudents,
+  seedExaminers,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getMentorModel } = require('../models/Mentor');
-const { getInternalMentorModel } = require('../models/InternalMentor');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -48,22 +40,17 @@ const app = (() => {
 const me = (id, year = '2026') => request(app).get('/api/me')
   .set({ Authorization: `Bearer ${jwt.sign({ sub: id, year, tv: 0 }, process.env.JWT_SECRET)}` });
 
-let mongo;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  await getInternshipModel(db).create([
+  await setupTestDb();
+  await seedStudents('2026', [
     { uid: '2022300001', name: 'Asha Patil' },
     { uid: '2022300002', name: 'Binned Student', deletedAt: new Date(), deletedBy: 'root' },
   ]);
-  // Stored with different capitalisation from the account: must still match.
-  await getMentorModel(db).create({ name: 'Industry Lead', email: 'Lead@Company.com' });
-  await getInternalMentorModel(db).create({ name: 'Prof. Rao', email: 'prof@spit.ac.in' });
+  await seedExaminers('2026', 'external', { name: 'Industry Lead', email: 'Lead@Company.com' });
+  await seedExaminers('2026', 'internal', { name: 'Prof. Rao', email: 'prof@spit.ac.in' });
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 
 describe('GET /api/me', () => {

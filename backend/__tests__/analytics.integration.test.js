@@ -1,29 +1,27 @@
 /**
  * Analytics: the numbers the office (and visiting examiners) read off the charts.
- * Each chart must count what its label says, and show company names as written.
+ * Tests company names as written, zero-drift mentor student counts, safe regex stipend parsing,
+ * and the consolidated /api/analytics/overview endpoint.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  seedStudents,
+  seedExaminers,
+  seedGroups,
+} = require('../testHelpers/postgresTestDb');
+const { normalizeCompanyName } = require('../utils/companyNormalization');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getMentorModel } = require('../models/Mentor');
-const { normalizeCompanyName } = require('../utils/companyNormalization');
-
-jest.setTimeout(120000);
 
 const USERS = { staff1: { _id: 'staff1', username: 'helper', role: 'staff', status: 'active', allowedYears: [], tokenVersion: 0 } };
 const app = (() => {
@@ -36,25 +34,21 @@ const app = (() => {
 const get = (url) => request(app).get(url)
   .set({ Authorization: `Bearer ${jwt.sign({ sub: 'staff1', year: '2026', tv: 0 }, process.env.JWT_SECRET)}` });
 
-let mongo;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  const student = (uid, branch, companyName) => ({
-    uid, name: uid, branch, companyName, standardized_company_name: normalizeCompanyName(companyName),
+  await setupTestDb();
+  const student = (uid, branch, companyName, stipend = '') => ({
+    uid, name: uid, branch, companyName, standardized_company_name: normalizeCompanyName(companyName), stipend,
   });
-  const [a, b] = await getInternshipModel(db).create([
-    student('S1', 'COMPS', 'Globex Pvt Ltd'),
-    student('S2', 'IT', 'Globex Pvt Ltd'),
-    student('S3', 'COMPS', 'Initech'),
+  const [a, b] = await seedStudents('2026', [
+    student('S1', 'COMPS', 'Globex Pvt Ltd', '25,000'),
+    student('S2', 'IT', 'Globex Pvt Ltd', '-'),
+    student('S3', 'COMPS', 'Initech', 'Unpaid'),
   ]);
-  const [lead] = await getMentorModel(db).create([{ name: 'Lead', email: 'lead@example.com' }]);
-  await getGroupModel(db).create({ name: 'Group 1', students: [a._id, b._id], externalMentor: lead._id });
+  const [lead] = await seedExaminers('2026', 'external', [{ name: 'Lead', email: 'lead@example.com' }]);
+  await seedGroups('2026', { name: 'Group 1', students: [a._id, b._id], externalMentor: lead._id });
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 
 describe('analytics', () => {
@@ -69,5 +63,21 @@ describe('analytics', () => {
   it('counts the students in each industry evaluator\'s groups', async () => {
     const mentors = (await get('/api/analytics/mentors')).body.data;
     expect(mentors).toEqual([{ _id: 'Lead', count: 2, groups: 1 }]);
+  });
+
+  it('parses stipends safely without crashing on non-numeric "-" or "Unpaid" values, and serves consolidated overview', async () => {
+    const stipendsRes = await get('/api/analytics/stipends');
+    expect(stipendsRes.status).toBe(200);
+    expect(stipendsRes.body.data).toEqual([
+      expect.objectContaining({ avgStipend: 25000, minStipend: 25000, maxStipend: 25000, count: 1 }),
+    ]);
+
+    const overviewRes = await get('/api/analytics/overview');
+    expect(overviewRes.status).toBe(200);
+    expect(overviewRes.body.data.companies[0]).toEqual(
+      expect.objectContaining({ companyName: 'Globex Pvt Ltd', count: 2 }),
+    );
+    expect(overviewRes.body.data.branches.length).toBeGreaterThan(0);
+    expect(overviewRes.body.data.techDistribution).toBeDefined();
   });
 });

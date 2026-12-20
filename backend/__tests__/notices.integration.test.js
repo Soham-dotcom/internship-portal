@@ -1,28 +1,26 @@
 /**
- * Notices (roadmap 6.6 / ROLE_ACCESS_PLAN T16e): the office posts announcements;
- * each student or evaluator sees only the ones meant for them.
+ * Notices (roadmap 6.6 / ROLE_ACCESS_PLAN T16e) on PostgreSQL.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  clearAllCaches,
+  seedStudents,
+  seedExaminers,
+  query,
+  settingsRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getMentorModel } = require('../models/Mentor');
-const { getNoticeModel } = require('../models/Notice');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -48,22 +46,20 @@ const as = (id) => {
 const post = (notice) => as('staff1').post('/api/notices', notice);
 const titlesFor = async (id) => (await as(id).get('/api/me/notices')).body.data.map((n) => n.title);
 
-let mongo;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  await getInternshipModel(db).create([
+  await setupTestDb();
+  await seedStudents('2026', [
     { uid: '2022300001', name: 'Asha', branch: 'COMPS' },
     { uid: '2022300002', name: 'Rohan', branch: 'EXTC' },
   ]);
-  await getMentorModel(db).create({ name: 'Lead', email: 'lead@company.com' });
+  await seedExaminers('2026', 'external', { name: 'Lead', email: 'lead@company.com' });
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
-beforeEach(async () => { await getNoticeModel(getYearDb('2026')).deleteMany({}); });
+beforeEach(async () => {
+  await query("DELETE FROM portal.notices WHERE year = '2026'");
+});
 
 describe('notices', () => {
   it('each person sees only the notices for them, newest first', async () => {
@@ -85,11 +81,10 @@ describe('notices', () => {
   });
 
   it('can be posted on a locked year ("results are out" comes after locking)', async () => {
-    const { getYearSettingsModel } = require('../models/YearSettings');
-    const YearSettings = getYearSettingsModel(getYearDb('2026'));
-    await YearSettings.create({ key: 'default', locked: true, lockedAt: new Date(), lockedBy: 'root' });
+    await settingsRepo.setYearLock('2026', { locked: true, lockedBy: 'root' });
     expect((await post({ title: 'Results are out', body: 'See your portal.', audience: 'students' })).status).toBe(201);
-    await YearSettings.deleteMany({});
+    await query("DELETE FROM portal.year_settings WHERE year = '2026'");
+    clearAllCaches();
   });
 
   it('refuses bad notices', async () => {

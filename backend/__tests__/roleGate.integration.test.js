@@ -1,30 +1,20 @@
-/**
- * The default-deny gate for students and evaluators (ROLE_ACCESS_PLAN R1).
- *
- * Before this gate, every non-admin account was treated as staff, so a student
- * account would have read every student's phone number, CTC and marks. These tests
- * run the real route mounting (routes/index.js) and loop over every office router,
- * so a router added later is covered without anyone remembering to add a test.
- */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  waitForAudit,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi, OFFICE_ROUTERS } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getSharedDb } = require('../db/connection');
-const { getAuditLogModel } = require('../models/AuditLog');
-
-jest.setTimeout(120000);
 
 const USERS = {
   admin1: { _id: 'admin1', username: 'root', role: 'admin', status: 'active', allowedYears: [], tokenVersion: 0 },
@@ -53,14 +43,14 @@ const as = (id) => {
   };
 };
 
-let mongo;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  await setupTestDb();
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
+});
+beforeEach(async () => {
+  await resetTestDb();
 });
 
 const SELF_SERVICE = ['student1', 'internal1', 'external1'];
@@ -74,6 +64,7 @@ describe('self-service roles are refused every office router', () => {
     it(`${USERS[id].role}: 403 FORBIDDEN on every office router, for reads and writes`, async () => {
       for (const { path } of OFFICE_ROUTERS) {
         for (const method of ['get', 'post', 'put', 'del']) {
+          // eslint-disable-next-line no-await-in-loop
           const res = await as(id)[method](`/api${path}`);
           expect({ path, method, status: res.status, code: res.body.code })
             .toEqual({ path, method, status: 403, code: 'FORBIDDEN' });
@@ -82,7 +73,7 @@ describe('self-service roles are refused every office router', () => {
     });
   }
 
-  it('cannot slip past with a different letter case (Express routing ignores case)', async () => {
+  it('cannot slip past with a different letter case', async () => {
     const res = await as('student1').get('/api/INTERNSHIPS');
     expect(res.status).toBe(403);
   });
@@ -95,15 +86,7 @@ describe('self-service roles are refused every office router', () => {
 
   it('records refused attempts in the audit log', async () => {
     await as('student1').get('/api/users');
-    const Audit = getAuditLogModel(getSharedDb());
-    let entry = null;
-    for (let i = 0; i < 120 && !entry; i += 1) {
-      // The audit write happens after the response is sent.
-      // eslint-disable-next-line no-await-in-loop
-      entry = await Audit.findOne({ action: 'access.refused', actorUsername: '2022300001' }).lean();
-      // eslint-disable-next-line no-await-in-loop
-      if (!entry) await new Promise((r) => setTimeout(r, 50));
-    }
+    const entry = await waitForAudit('access.refused', (e) => e.actorUsername === '2022300001');
     expect(entry).toMatchObject({ actorRole: 'student', statusCode: 403, path: '/api/users' });
   });
 });

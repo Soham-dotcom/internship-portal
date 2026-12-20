@@ -1,31 +1,26 @@
 /**
- * Group operations are all-or-nothing.
+ * Group operations are all-or-nothing in PostgreSQL ACID transactions.
  *
- * Runs against an in-memory MongoDB *replica set*, since transactions need one
- * (Atlas always is one). Each "fails halfway" test makes the second write throw and
- * then checks that the first write was rolled back.
+ * Each "fails halfway" test lets the first SQL write execute inside BEGIN,
+ * makes a subsequent statement in the same transaction throw, and verifies
+ * that PostgreSQL ROLLBACK leaves zero partial writes behind.
  */
 const express = require('express');
 const request = require('supertest');
-const mongoose = require('mongoose');
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
-
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
-
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getMentorModel } = require('../models/Mentor');
+const { getPool } = require('../db/connection');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  seedStudents,
+  seedExaminers,
+  seedGroups,
+  query,
+  internshipsRepo,
+  groupsRepo,
+} = require('../testHelpers/postgresTestDb');
 const { errorHandler } = require('../middleware/errorHandler');
 const groupRoutes = require('../routes/groups');
-
-jest.setTimeout(180000);
-
-let replSet;
-let Internship;
-let Group;
-let Mentor;
 
 const buildApp = (role = 'admin') => {
   const app = express();
@@ -40,35 +35,61 @@ const buildApp = (role = 'admin') => {
   return app;
 };
 
-const assignedCount = () => Internship.countDocuments({ assignedGroup: { $nin: [null, ''] } });
+const assignedCount = async () => {
+  const { rows } = await query("SELECT count(*)::int AS cnt FROM portal.active_internships WHERE year = '2026' AND assigned_group IS NOT NULL");
+  return rows[0].cnt;
+};
+
+const groupCount = async () => {
+  const { rows } = await query("SELECT count(*)::int AS cnt FROM portal.evaluation_groups WHERE year = '2026'");
+  return rows[0].cnt;
+};
+
+const assignedMentorCount = async () => {
+  const examiners = await groupsRepo.listExaminers('2026', 'external');
+  return examiners.filter((e) => e.isAssigned).length;
+};
+
+/**
+ * Intercepts the next pooled transaction client so a statement matching `sqlRegex`
+ * throws after earlier writes in the transaction have already executed on PostgreSQL.
+ */
+const failOnSqlInsideNextTransaction = (sqlRegex) => {
+  const pool = getPool();
+  const realConnect = pool.connect.bind(pool);
+  jest.spyOn(pool, 'connect').mockImplementationOnce(async () => {
+    const client = await realConnect();
+    const realQuery = client.query.bind(client);
+    const querySpy = jest.spyOn(client, 'query').mockImplementation(async (sql, params) => {
+      if (typeof sql === 'string' && sqlRegex.test(sql)) {
+        querySpy.mockRestore();
+        throw new Error('simulated mid-transaction failure');
+      }
+      return realQuery(sql, params);
+    });
+    return client;
+  });
+};
 
 beforeAll(async () => {
-  replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(replSet.getUri());
-  const db = getYearDb('2026');
-  Internship = getInternshipModel(db);
-  Group = getGroupModel(db);
-  Mentor = getMentorModel(db);
-  // Create collections and indexes up front, as they exist in production.
-  await Promise.all([Internship.init(), Group.init(), Mentor.init()]);
+  await setupTestDb();
 });
 
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (replSet) await replSet.stop();
+  await teardownTestDb();
 });
 
 beforeEach(async () => {
   jest.restoreAllMocks();
-  await Promise.all([Internship.deleteMany({}), Group.deleteMany({}), Mentor.deleteMany({})]);
-  await Internship.create(Array.from({ length: 10 }, (_, i) => ({ uid: `S${i}`, name: `Student ${i}` })));
+  await resetTestDb();
+  await seedStudents('2026', Array.from({ length: 10 }, (_, i) => ({ uid: `S${i}`, name: `Student ${i}` })));
 });
 
 describe('POST /api/groups/generate', () => {
   it('saves groups and assignments together', async () => {
     const res = await request(buildApp()).post('/api/groups/generate').send({ groupSize: 5, assignToGroups: true });
     expect(res.status).toBe(200);
-    expect(await Group.countDocuments()).toBe(2);
+    expect(await groupCount()).toBe(2);
     expect(await assignedCount()).toBe(10);
   });
 
@@ -76,35 +97,38 @@ describe('POST /api/groups/generate', () => {
     const res = await request(buildApp()).post('/api/groups/generate').send({ groupSize: 5 });
     expect(res.status).toBe(200);
     expect(res.body.data.totalGroups).toBe(2);
-    expect(await Group.countDocuments()).toBe(0);
+    expect(await groupCount()).toBe(0);
     expect(await assignedCount()).toBe(0);
   });
 
-  it('fails halfway → no student is left marked as assigned', async () => {
-    jest.spyOn(Group, 'insertMany').mockRejectedValueOnce(new Error('simulated failure'));
+  it('fails halfway -> rolls back evaluation_groups so nothing is left behind', async () => {
+    failOnSqlInsideNextTransaction(/INSERT INTO portal\.group_members/i);
     const res = await request(buildApp()).post('/api/groups/generate').send({ groupSize: 5, assignToGroups: true });
     expect(res.status).toBe(500);
     expect(await assignedCount()).toBe(0);
-    expect(await Group.countDocuments()).toBe(0);
+    expect(await groupCount()).toBe(0);
   });
 
   it('never names a new group the same as an existing one', async () => {
     await request(buildApp()).post('/api/groups/generate').send({ groupSize: 5, numGroups: 1, assignToGroups: true });
     await request(buildApp()).post('/api/groups/generate').send({ groupSize: 5, numGroups: 1, assignToGroups: true });
-    const names = (await Group.find().lean()).map((g) => g.name).sort();
+    const names = (await groupsRepo.loadGroupsHydrated('2026', { populateStudents: false, populateMentors: false }))
+      .map((g) => g.name)
+      .sort();
     expect(names).toEqual(['Group 1', 'Group 2']);
   });
 
   it('never puts a student who is already a group member into a second group', async () => {
-    // The student's own "assigned" flag has drifted (old data, a manual fix), but the
-    // group's member list is the truth: S0 must not be grouped again.
-    const s0 = await Internship.findOne({ uid: 'S0' });
-    await Group.create({ name: 'Group 9', students: [s0._id] });
+    const s0 = await internshipsRepo.findInternshipByUid('2026', 'S0');
+    await seedGroups('2026', { name: 'Group 9', students: [s0._id] });
     const res = await request(buildApp()).post('/api/groups/generate').send({ groupSize: 9, assignToGroups: true });
     expect(res.status).toBe(200);
     expect(res.body.data.totalStudents).toBe(9);
-    const groupsWithS0 = await Group.countDocuments({ students: s0._id });
-    expect(groupsWithS0).toBe(1);
+    const { rows } = await query(
+      "SELECT count(*)::int AS cnt FROM portal.group_members WHERE year = '2026' AND student_id = $1",
+      [s0._id],
+    );
+    expect(rows[0].cnt).toBe(1);
   });
 
   it('explains when the requested groups need more students than exist', async () => {
@@ -120,18 +144,19 @@ describe('POST /api/groups/unassign', () => {
   });
 
   it('unassigns students, removes them from groups and deletes emptied groups', async () => {
-    const firstGroup = await Group.findOne({ name: 'Group 1' }).populate('students', 'uid');
+    const groups = await groupsRepo.loadGroupsHydrated('2026');
+    const firstGroup = groups.find((g) => g.name === 'Group 1');
     const uids = firstGroup.students.map((s) => s.uid);
 
     const res = await request(buildApp()).post('/api/groups/unassign').send({ uids });
     expect(res.status).toBe(200);
     expect(res.body.groupsDeleted).toBe(1);
-    expect(await Group.countDocuments()).toBe(1);
+    expect(await groupCount()).toBe(1);
     expect(await assignedCount()).toBe(5);
   });
 
-  it('fails halfway → students stay assigned and in their group', async () => {
-    jest.spyOn(Group, 'updateMany').mockRejectedValueOnce(new Error('simulated failure'));
+  it('fails halfway -> students stay assigned and in their group', async () => {
+    failOnSqlInsideNextTransaction(/FROM portal\.evaluation_groups eg/i);
     const res = await request(buildApp()).post('/api/groups/unassign').send({ uids: ['S0', 'S1'] });
     expect(res.status).toBe(500);
     expect(await assignedCount()).toBe(10);
@@ -146,30 +171,35 @@ describe('POST /api/groups/unassign', () => {
 describe('POST /api/groups/clear-all', () => {
   beforeEach(async () => {
     await request(buildApp()).post('/api/groups/generate').send({ groupSize: 5, assignToGroups: true });
-    const mentor = await Mentor.create({ name: 'M', email: 'm@example.com', isAssigned: true });
-    await Group.updateOne({ name: 'Group 1' }, { $set: { externalMentor: mentor._id } });
+    const mentor = await seedExaminers('2026', 'external', { name: 'M', email: 'm@example.com', isAssigned: true });
+    const groups = await groupsRepo.loadGroupsHydrated('2026', { populateStudents: false, populateMentors: false });
+    const g1 = groups.find((g) => g.name === 'Group 1');
+    await query(
+      "INSERT INTO portal.group_examiners (year, group_id, kind, examiner_id) VALUES ('2026', $1, 'external', $2)",
+      [g1._id, mentor._id],
+    );
   });
 
   it('clears everything in one go', async () => {
     const res = await request(buildApp()).post('/api/groups/clear-all');
     expect(res.status).toBe(200);
-    expect(await Group.countDocuments()).toBe(0);
+    expect(await groupCount()).toBe(0);
     expect(await assignedCount()).toBe(0);
-    expect(await Mentor.countDocuments({ isAssigned: true })).toBe(0);
+    expect(await assignedMentorCount()).toBe(0);
   });
 
-  it('fails halfway → groups, assignments and mentors are all untouched', async () => {
-    jest.spyOn(Mentor, 'updateMany').mockRejectedValueOnce(new Error('simulated failure'));
+  it('fails halfway -> groups, assignments and mentors are all untouched', async () => {
+    failOnSqlInsideNextTransaction(/UPDATE portal\.examiners SET manual_assigned = false/i);
     const res = await request(buildApp()).post('/api/groups/clear-all');
     expect(res.status).toBe(500);
-    expect(await Group.countDocuments()).toBe(2);
+    expect(await groupCount()).toBe(2);
     expect(await assignedCount()).toBe(10);
-    expect(await Mentor.countDocuments({ isAssigned: true })).toBe(1);
+    expect(await assignedMentorCount()).toBe(1);
   });
 
   it('is refused for staff', async () => {
     const res = await request(buildApp('staff')).post('/api/groups/clear-all');
     expect(res.status).toBe(403);
-    expect(await Group.countDocuments()).toBe(2);
+    expect(await groupCount()).toBe(2);
   });
 });

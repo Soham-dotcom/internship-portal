@@ -1,16 +1,14 @@
 /**
- * Where the year's internship cycle stands (roadmap 6.1), and who still owes what.
- * The dashboard shows it; reminders (roadmap 6.3) send from exactly these lists, so
- * the two can never disagree. `computeCycleStatus` is pure; `loadCycleInputs`
- * gathers everything in a handful of queries (fine for a few hundred students).
+ * Where the year's internship cycle stands, and who still owes what.
+ *
+ * Performance Upgrade #3: `loadCycleInputs` aggregates ONLY submitted week numbers
+ * (`array_agg(wr.week)`) in PostgreSQL without transferring multi-kilobyte weekly
+ * report summary essays across the wire.
  */
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getMentorModel } = require('../models/Mentor');
-const { getInternalMentorModel } = require('../models/InternalMentor');
-const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
-const { getChangeRequestModel } = require('../models/ChangeRequest');
+const { query } = require('../db/connection');
+const { getEvaluationSettings } = require('../db/repositories/settingsRepo');
+const { listExaminers, loadGroupsHydrated } = require('../db/repositories/groupsRepo');
+const { countPendingChangeRequests } = require('../db/repositories/reviewsAndCommsRepo');
 const { getYearSettings } = require('../middleware/locks');
 const { presentDocuments, DOCUMENT_KEYS } = require('./documents');
 const { COMPONENTS_BY_ROLE } = require('./evaluatorScope');
@@ -19,22 +17,76 @@ const { DEFAULT_TOTAL_WEEKS } = require('./weeklyReports');
 const LIST_LIMIT = 100;
 const ALL_COMPONENTS = [...COMPONENTS_BY_ROLE.external_evaluator, ...COMPONENTS_BY_ROLE.internal_examiner];
 
-
 const loadCycleInputs = async (year) => {
-  const db = getYearDb(year);
-  const [students, groups, external, internal, evaluation, settings, pendingChangeRequests] = await Promise.all([
-    getInternshipModel(db).find({})
-      // Sorted, so the lists (and the reminders built from them) come out in a stable order.
-      .select('uid name email branch weekly_report_data weekly_reports_completed documents documentLink')
-      .sort({ uid: 1 }).lean(),
-    getGroupModel(db).find({}).select('name students externalMentor internalMentor mailSent marksSubmissions')
-      .sort({ name: 1, _id: 1 }).lean(),
-    getMentorModel(db).find({}).select('name email').lean(),
-    getInternalMentorModel(db).find({}).select('name email').lean(),
-    getEvaluationSettingsModel(db).findOne({ key: 'default' }).select('totalWeeks').lean(),
-    getYearSettings(year),
-    getChangeRequestModel(db).countDocuments({ status: 'pending' }),
+  const y = String(year);
+  const [
+    studentRes,
+    docRes,
+    groups,
+    external,
+    internal,
+    evaluation,
+    settings,
+    pendingChangeRequests,
+  ] = await Promise.all([
+    query(
+      `SELECT
+         i.id, i.uid, i.name, i.email, i.branch,
+         i.weekly_reports_completed, i.document_link,
+         COALESCE(
+           (SELECT array_agg(wr.week)
+            FROM portal.weekly_reports wr
+            WHERE wr.year = i.year AND wr.student_id = i.id AND btrim(wr.summary) <> ''),
+           '{}'
+         ) AS submitted_weeks
+       FROM portal.internships i
+       WHERE i.year = $1 AND i.deleted_at IS NULL
+       ORDER BY i.uid ASC`,
+      [y],
+    ),
+    query(
+      `SELECT student_id, kind, link, status, submitted_at, note
+       FROM portal.internship_documents
+       WHERE year = $1`,
+      [y],
+    ),
+    loadGroupsHydrated(y, { populateStudents: false, populateMentors: false }),
+    listExaminers(y, 'external'),
+    listExaminers(y, 'internal'),
+    getEvaluationSettings(y),
+    getYearSettings(y),
+    countPendingChangeRequests(y),
   ]);
+
+  const docsByStudent = new Map();
+  for (const d of docRes.rows) {
+    if (!docsByStudent.has(d.student_id)) docsByStudent.set(d.student_id, {});
+    docsByStudent.get(d.student_id)[d.kind] = {
+      link: d.link || '',
+      status: d.status,
+      submittedAt: d.submitted_at || null,
+      note: d.note || '',
+    };
+  }
+
+  const students = studentRes.rows.map((r) => {
+    const weeklyStub = {};
+    for (const wk of r.submitted_weeks || []) {
+      weeklyStub[`week${wk}`] = '1';
+    }
+    return {
+      _id: r.id,
+      uid: r.uid,
+      name: r.name || '',
+      email: r.email || '',
+      branch: r.branch || '',
+      weekly_reports_completed: r.weekly_reports_completed || 0,
+      weekly_report_data: weeklyStub,
+      documentLink: r.document_link || '',
+      documents: docsByStudent.get(r.id) || {},
+    };
+  });
+
   return {
     students,
     groups,
@@ -45,14 +97,9 @@ const loadCycleInputs = async (year) => {
   };
 };
 
-/**
- * @param {object} inputs from loadCycleInputs
- * @param {{ limit?: number }} [options] list cap for the dashboard; reminders pass Infinity
- */
 const computeCycleStatus = ({
   students, groups, mentors, totalWeeks, settings, pendingChangeRequests, now = new Date(),
 }, { limit = LIST_LIMIT } = {}) => {
-  // A capped list plus the full count, so the page can say "showing 100 of 312".
   const capped = (items) => ({ total: items.length, items: items.slice(0, limit) });
   const deadlines = settings.deadlines || {};
   const passed = (key) => deadlines[key] && new Date(deadlines[key]) < now;
@@ -103,7 +150,6 @@ const computeCycleStatus = ({
       groupsMailed: groups.filter((g) => g.mailSent).length,
       marksSubmitted: Object.fromEntries(ALL_COMPONENTS.map((c) => [c, groups.filter((g) => submitted(g, c)).length])),
       resultsPublished: Boolean(settings.resultsPublishedAt),
-      // For the dashboard's trend chart: per week, how many students have submitted it.
       weeklySubmitted: Array.from({ length: totalWeeks }, (_, i) => ({
         week: i + 1,
         submitted: students.filter((s) => String(s.weekly_report_data?.[`week${i + 1}`] ?? '').trim()).length,

@@ -1,5 +1,5 @@
 /**
- * Soft delete + Recycle Bin, end to end on an in-memory replica set.
+ * Soft delete + Recycle Bin, end to end on PostgreSQL.
  *
  * The key property: once "deleted", a student disappears from EVERY read path
  * (lists, counts, aggregates, group member lists, edits), yet nothing is lost and an
@@ -7,24 +7,19 @@
  */
 const express = require('express');
 const request = require('supertest');
-const mongoose = require('mongoose');
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
-
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
-
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  seedStudents,
+  seedGroups,
+  query,
+  internshipsRepo,
+  groupsRepo,
+} = require('../testHelpers/postgresTestDb');
 const { errorHandler } = require('../middleware/errorHandler');
 const internshipRoutes = require('../routes/internships');
 const groupRoutes = require('../routes/groups');
-
-jest.setTimeout(180000);
-
-let replSet;
-let Internship;
-let Group;
 
 const buildApp = (role = 'staff') => {
   const app = express();
@@ -46,26 +41,20 @@ let asha;
 let bilal;
 
 beforeAll(async () => {
-  replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(replSet.getUri());
-  const db = getYearDb('2026');
-  Internship = getInternshipModel(db);
-  Group = getGroupModel(db);
-  await Promise.all([Internship.init(), Group.init()]);
+  await setupTestDb();
 });
 
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (replSet) await replSet.stop();
+  await teardownTestDb();
 });
 
 beforeEach(async () => {
-  await Promise.all([Internship.deleteMany({}), Group.deleteMany({})]);
-  [asha, bilal] = await Internship.create([
-    { uid: 'A1', name: 'Asha', branch: 'COMPS', external_marks: 90, assignedGroup: 'g1', assignedGroupName: 'Group 1' },
-    { uid: 'B2', name: 'Bilal', branch: 'COMPS', assignedGroup: 'g1', assignedGroupName: 'Group 1' },
+  await resetTestDb();
+  [asha, bilal] = await seedStudents('2026', [
+    { uid: 'A1', name: 'Asha', branch: 'COMPS', external_marks: 90 },
+    { uid: 'B2', name: 'Bilal', branch: 'COMPS' },
   ]);
-  await Group.create({ name: 'Group 1', students: [asha._id, bilal._id] });
+  await seedGroups('2026', { name: 'Group 1', students: [asha._id, bilal._id] });
 });
 
 const softDeleteAsha = () => staff().delete(`/api/internships/${asha._id}`);
@@ -76,10 +65,10 @@ describe('soft delete hides the student everywhere', () => {
     expect(res.status).toBe(200);
     expect(res.body.message).toMatch(/Recycle Bin/);
 
-    const raw = await Internship.collection.findOne({ uid: 'A1' });
-    expect(raw.deletedAt).toBeInstanceOf(Date);
+    const raw = await internshipsRepo.findInternshipByUid('2026', 'A1', { withDeleted: true });
+    expect(new Date(raw.deletedAt)).toBeInstanceOf(Date);
     expect(raw.deletedBy).toBe('test-staff');
-    expect(raw.external_marks).toBe(90); // nothing lost
+    expect(raw.external_marks).toBe(90);
   });
 
   it('is hidden from the list, single fetch, counts and aggregates', async () => {
@@ -140,7 +129,7 @@ describe('Recycle Bin (admin only)', () => {
     const res = await admin().post(`/api/internships/${asha._id}/restore`);
     expect(res.status).toBe(200);
 
-    const back = await Internship.findById(asha._id).lean();
+    const back = await internshipsRepo.findInternshipById('2026', asha._id);
     expect(back.deletedAt).toBeNull();
     expect(back.external_marks).toBe(90);
     expect(back.assignedGroupName).toBe('Group 1');
@@ -150,15 +139,14 @@ describe('Recycle Bin (admin only)', () => {
 
   it('restore unassigns the student if their group no longer exists', async () => {
     await softDeleteAsha();
-    await Group.deleteMany({});
+    await query("DELETE FROM portal.evaluation_groups WHERE year = '2026'");
     const res = await admin().post(`/api/internships/${asha._id}/restore`);
     expect(res.body.message).toMatch(/no longer exists/);
-    const back = await Internship.findById(asha._id).lean();
+    const back = await internshipsRepo.findInternshipById('2026', asha._id);
     expect(back.assignedGroupName).toBeNull();
   });
 
   it('permanent delete only works from the bin, only for admins', async () => {
-    // Not in the bin yet: refused, so nothing is ever erased in one step.
     expect((await admin().delete(`/api/internships/${asha._id}/permanent`)).status).toBe(404);
 
     await softDeleteAsha();
@@ -166,8 +154,8 @@ describe('Recycle Bin (admin only)', () => {
 
     const res = await admin().delete(`/api/internships/${asha._id}/permanent`);
     expect(res.status).toBe(200);
-    expect(await Internship.collection.countDocuments({ uid: 'A1' })).toBe(0);
-    const group = await Group.findOne({ name: 'Group 1' }).lean();
-    expect(group.students.map(String)).toEqual([String(bilal._id)]);
+    expect(await internshipsRepo.findInternshipByUid('2026', 'A1', { withDeleted: true })).toBeNull();
+    const groups = await groupsRepo.loadGroupsHydrated('2026');
+    expect(groups[0].students.map((s) => String(s._id || s))).toEqual([String(bilal._id)]);
   });
 });

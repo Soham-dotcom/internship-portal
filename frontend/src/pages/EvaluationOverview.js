@@ -128,7 +128,7 @@ const EvaluationOverview = () => {
   };
 
   const displayMetric = (value) => {
-    if (value === null || value === undefined || value === 0) return '-';
+    if (value === null || value === undefined || value === '') return '-';
     return value;
   };
 

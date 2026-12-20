@@ -13,7 +13,7 @@ const { DEFAULT_SETTINGS } = require('../utils/evaluationSettings');
 // ---- Reference: EvaluationOverview.js (copied 2026-10-22) ----------------------
 const browserFinal = (row, weights, totalWeeks) => {
   const displayMetric = (value) => {
-    if (value === null || value === undefined || value === 0) return '-';
+    if (value === null || value === undefined || value === '') return '-';
     return value;
   };
   const calcBinaryScore = (value) => {
@@ -144,10 +144,14 @@ describe('computeResults: the rules, spelled out', () => {
     expect(computeResults({ ...complete, internal_viva_marks: null }, settings).finalScore).toBeNull();
   });
 
-  it('treats industry marks of 0 as "not entered", exactly like the office page (known issue #5)', () => {
-    const result = computeResults({ ...complete, external_marks: 0 }, settings);
-    expect(result.finalScore).toBeNull();
-    expect(result.components[3].percent).toBeNull();
+  it('counts an industry mark of 0 as zero (and null as not entered)', () => {
+    const zeroResult = computeResults({ ...complete, external_marks: 0 }, settings);
+    expect(zeroResult.components[3].percent).toBe(0);
+    expect(zeroResult.finalScore).not.toBeNull();
+
+    const pendingResult = computeResults({ ...complete, external_marks: null }, settings);
+    expect(pendingResult.components[3].percent).toBeNull();
+    expect(pendingResult.finalScore).toBeNull();
   });
 
   it('counts a viva of 0 as zero', () => {

@@ -1,63 +1,59 @@
 /**
- * Database-level rules for student records, enforced by MongoDB itself.
+ * PostgreSQL schema integrity & constraint verifier for `portal.internships`.
  *
- * The app already validates every write, but these rules also stop writes that
- * bypass the app: a one-off script, an edit in the Atlas web UI, or a future bug.
- * They cover what must never be wrong (identity, marks ranges, allowed values) and
- * deliberately allow extra fields, so adding a field never breaks writes.
- *
- * Applied with validationLevel "moderate": new and currently-valid documents are
- * checked; legacy documents that already break a rule can still be updated, so
- * switching this on can never block work on old data.
+ * Unlike MongoDB (where `$jsonSchema` had to be switched on manually with `collMod`),
+ * PostgreSQL enforces typed columns, NOT NULL, UNIQUE (year, uid), `portal.object_id`
+ * domain, CHECK constraints on enums/marks ranges, and Row-Level Security natively
+ * from the moment `001_portal_schema.sql` runs.
  */
-const { MARK_RULES } = require('../utils/marks');
+const { query } = require('./connection');
 
-const nullable = (bsonType) => ({ bsonType: [bsonType, 'null'] });
-const enumOf = (values) => ({ enum: [...values, null] });
+const REQUIRED_CONSTRAINTS = [
+  'internships_pkey',
+  'internships_year_uid_key',
+  'internships_branch_check',
+  'internships_gender_check',
+  'internships_internship_type_check',
+  'internships_profile_check',
+  'internships_meeting_attended_check',
+  'internships_weekly_reports_completed_check',
+  'internships_final_report_submitted_check',
+  'internships_external_marks_check',
+  'internships_external_viva_marks_check',
+  'internships_internal_viva_marks_check',
+];
 
-// null means "not entered yet" (production has such records), and is allowed;
-// anything present must be a number within the component's range.
-const markRules = Object.fromEntries(Object.entries(MARK_RULES).map(([field, { min, max }]) => [
-  field,
-  { bsonType: ['number', 'null'], minimum: min, maximum: max },
-]));
+const verifyDatabaseConstraints = async (client = null) => {
+  const { rows: conRows } = await query(
+    `SELECT conname
+     FROM pg_constraint c
+     JOIN pg_class rel ON rel.oid = c.conrelid
+     JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+     WHERE nsp.nspname = 'portal' AND rel.relname = 'internships'`,
+    [],
+    client,
+  );
+  const present = new Set(conRows.map((r) => r.conname));
+  const missing = REQUIRED_CONSTRAINTS.filter((name) => !present.has(name));
 
-const internshipSchema = {
-  bsonType: 'object',
-  required: ['uid'],
-  properties: {
-    uid: { bsonType: 'string', minLength: 1 },
-    branch: enumOf(['COMPS', 'EXTC', 'CSE', 'MCA', 'AIML', 'IT', 'MECH', 'ETRX', 'CSE - AIML', 'CSE - DS', '']),
-    gender: enumOf(['Male', 'Female', 'Other', '']),
-    internshipType: enumOf(['Off-Campus', 'On-Campus', 'College-Arranged', 'Self-Arranged', '8th Sem', '']),
-    profile: enumOf(['Tech', 'Non Tech', 'tech', 'non tech', '']),
-    startDate: nullable('date'),
-    endDate: nullable('date'),
-    deletedAt: nullable('date'),
-    deletedBy: nullable('string'),
-    ...markRules,
-  },
+  const { rows: rlsRows } = await query(
+    `SELECT relrowsecurity
+     FROM pg_class rel
+     JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+     WHERE nsp.nspname = 'portal' AND rel.relname = 'internships'`,
+    [],
+    client,
+  );
+
+  return {
+    valid: missing.length === 0 && Boolean(rlsRows[0]?.relrowsecurity),
+    presentCount: present.size,
+    missingConstraints: missing,
+    rlsEnabled: Boolean(rlsRows[0]?.relrowsecurity),
+  };
 };
-
-const VALIDATORS = {
-  internships: { $jsonSchema: internshipSchema },
-};
-
-/** How many existing documents break the rules (read-only). */
-const countViolations = async (db, collection) => db.collection(collection)
-  .countDocuments({ $nor: [VALIDATORS[collection]] });
-
-/** Switches the rules on for one collection (needs the collMod privilege). */
-const applyValidator = (db, collection) => db.command({
-  collMod: collection,
-  validator: VALIDATORS[collection],
-  validationLevel: 'moderate',
-  validationAction: 'error',
-});
 
 module.exports = {
-  VALIDATORS,
-  internshipSchema,
-  countViolations,
-  applyValidator,
+  REQUIRED_CONSTRAINTS,
+  verifyDatabaseConstraints,
 };

@@ -1,19 +1,12 @@
 /**
- * Reminders (roadmap 6.3 / ROLE_ACCESS_PLAN T16d): sent ONLY when an admin clicks
- * Send. Preview first; one combined email per person; a daily cap, and people
- * reminded in the last 24 hours are skipped, so a big list goes out over days.
- * Mail is mocked; everything else is real.
+ * Reminders (roadmap 6.3 / ROLE_ACCESS_PLAN T16d) on PostgreSQL.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 process.env.FRONTEND_URL = 'https://portal.example.com';
 
@@ -26,19 +19,19 @@ jest.mock('../utils/mailer', () => ({
   },
 }));
 
+const {
+  setupTestDb,
+  teardownTestDb,
+  seedStudents,
+  seedExaminers,
+  seedGroups,
+  query,
+  waitForAudit,
+  settingsRepo,
+} = require('../testHelpers/postgresTestDb');
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb, getSharedDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getMentorModel } = require('../models/Mentor');
-const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
-const { getYearSettingsModel } = require('../models/YearSettings');
-const { getReminderBatchModel } = require('../models/ReminderBatch');
-const { getAuditLogModel } = require('../models/AuditLog');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -71,32 +64,37 @@ const waitForBatch = async (id) => {
 };
 const ALL = ['weeklyReports', 'documents', 'marks'];
 
-let mongo;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  await getEvaluationSettingsModel(db).create({ key: 'default', totalWeeks: 2 });
-  await getYearSettingsModel(db).create({
-    key: 'default', deadlines: { week1: new Date('2020-01-01'), week2: new Date('2020-01-08'), finalReport: new Date('2020-02-01') },
+  await setupTestDb();
+  await settingsRepo.upsertEvaluationSettings('2026', {
+    totalWeeks: 2,
+    weights: {
+      meetingAttendance: 10,
+      weeklyReports: 30,
+      finalReport: 10,
+      industryEvaluation: 20,
+      externalViva: 15,
+      internalViva: 15,
+    },
   });
-  const [asha] = await getInternshipModel(db).create([
-    // Missing week 2 and the final report: ONE email listing both.
+  await settingsRepo.updateYearDeadlines('2026', {
+    set: { week1: new Date('2020-01-01'), week2: new Date('2020-01-08'), finalReport: new Date('2020-02-01') },
+  });
+  const [asha] = await seedStudents('2026', [
     { uid: '2022300001', name: 'Asha', email: 'asha@mail.com', weekly_report_data: { week1: 'a' } },
     { uid: '2022300002', name: 'Rohan', email: 'broken@mail.com' },
     { uid: '2022300003', name: 'No Email', email: '' },
   ]);
-  const [lead] = await getMentorModel(db).create([{ name: 'Lead', email: 'lead@company.com' }]);
-  await getGroupModel(db).create({ name: 'Group 7', students: [asha._id], externalMentor: lead._id });
+  const [lead] = await seedExaminers('2026', 'external', [{ name: 'Lead', email: 'lead@company.com' }]);
+  await seedGroups('2026', { name: 'Group 7', students: [asha._id], externalMentor: lead._id });
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 beforeEach(async () => {
   sent.length = 0;
   delete process.env.REMINDER_DAILY_LIMIT;
-  await getReminderBatchModel(getYearDb('2026')).deleteMany({});
+  await query("DELETE FROM portal.reminder_batches WHERE year = '2026'");
 });
 
 describe('preview', () => {
@@ -104,7 +102,7 @@ describe('preview', () => {
     const res = await as('admin1').get(`/api/reminders/preview?groups=${ALL.join(',')}`);
     expect(res.status).toBe(200);
     expect(res.body.data).toMatchObject({
-      recipients: 3, // Asha, Rohan, the evaluator
+      recipients: 3,
       skippedNoEmail: 1,
       alreadyRemindedToday: 0,
       willSendNow: 3,
@@ -147,7 +145,6 @@ describe('send', () => {
     await waitForBatch(first.body.data.batchId);
     sent.length = 0;
     const preview = await as('admin1').get(`/api/reminders/preview?groups=${ALL.join(',')}`);
-    // Rohan's mail failed, so he is not counted as reminded.
     expect(preview.body.data).toMatchObject({ alreadyRemindedToday: 2, willSendNow: 1 });
   });
 
@@ -165,13 +162,11 @@ describe('send', () => {
   it('is audited without email contents', async () => {
     const res = await as('admin1').post('/api/reminders/send', { groups: ['marks'] });
     await waitForBatch(res.body.data.batchId);
-    let entry = null;
-    for (let i = 0; i < 150 && !entry; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      entry = await getAuditLogModel(getSharedDb()).findOne({ action: 'reminders.send', 'details.groups': 'marks' }).lean();
-      // eslint-disable-next-line no-await-in-loop
-      if (!entry) await new Promise((r) => setTimeout(r, 30));
-    }
+    const entry = await waitForAudit(
+      'reminders.send',
+      (e) => Array.isArray(e.details?.groups) && e.details.groups.includes('marks'),
+      100,
+    );
     expect(entry.details).toMatchObject({ willSendNow: 1 });
   });
 

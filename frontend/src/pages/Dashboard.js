@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { getAnalyticsSummary, getCycleDashboard, getSummaryStats } from '../api/axios';
+import { getDashboardOverview } from '../api/axios';
 import { getAuthRole, getAuthYear } from '../auth/session';
 import useApiData from '../hooks/useApiData';
 import LoadGate from '../components/LoadGate';
@@ -10,10 +10,7 @@ import { BranchDonut, TopCompanies, WeeklyReportsChart } from '../components/das
 // Office home ("SPIT Navy" design, approved 2026-11-02): where the cycle stands,
 // what needs attention, and three charts. Detailed lists stay on /cycle.
 
-const loadDashboard = () => Promise.all([getCycleDashboard(), getSummaryStats(), getAnalyticsSummary()])
-  .then(([cycle, summary, analytics]) => ({
-    data: { data: { cycle: cycle.data.data, summary: summary.data.data, analytics: analytics.data.data } },
-  }));
+const loadDashboard = () => getDashboardOverview();
 
 const COMPONENTS = [
   ['external_marks', 'Industry'],

@@ -1,33 +1,30 @@
 /**
  * Students' edits and the office's change-request queue (ROLE_ACCESS_PLAN T7),
- * through the real route chain on an in-memory replica set (approval uses a
- * transaction).
- *
- * Abuse cases first: smuggled fields, invalid values, locked year, a correction
- * overwriting what the office changed meanwhile, deciding a request twice.
+ * through the real route chain on PostgreSQL (approval uses an ACID transaction).
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
+const {
+  generateObjectId,
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  seedStudents,
+  query,
+  waitForAudit,
+  internshipsRepo,
+  settingsRepo,
+  reviewsRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb, getSharedDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getChangeRequestModel } = require('../models/ChangeRequest');
-const { getYearSettingsModel } = require('../models/YearSettings');
-const { getAuditLogModel } = require('../models/AuditLog');
-
-jest.setTimeout(180000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -53,39 +50,25 @@ const as = (id) => {
   };
 };
 
-let replSet;
-let Internship;
-let ChangeRequest;
-let YearSettings;
-const record = (uid) => Internship.findOne({ uid }).lean();
-const auditFor = async (action) => {
-  for (let i = 0; i < 150; i += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    const entry = await getAuditLogModel(getSharedDb()).findOne({ action }).sort({ _id: -1 }).lean();
-    if (entry) return entry;
-    // eslint-disable-next-line no-await-in-loop
-    await new Promise((r) => setTimeout(r, 30));
+const record = (uid) => internshipsRepo.findInternshipByUid('2026', uid);
+const countRequests = async (status = null) => {
+  if (status) {
+    const { rows } = await query("SELECT count(*)::int AS cnt FROM portal.change_requests WHERE year = '2026' AND status = $1", [status]);
+    return rows[0].cnt;
   }
-  return null;
+  const { rows } = await query("SELECT count(*)::int AS cnt FROM portal.change_requests WHERE year = '2026'");
+  return rows[0].cnt;
 };
 
 beforeAll(async () => {
-  replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(replSet.getUri());
-  const db = getYearDb('2026');
-  Internship = getInternshipModel(db);
-  ChangeRequest = getChangeRequestModel(db);
-  YearSettings = getYearSettingsModel(db);
-  await ChangeRequest.init(); // the one-open-request-per-student index
+  await setupTestDb();
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (replSet) await replSet.stop();
+  await teardownTestDb();
 });
 beforeEach(async () => {
-  await Promise.all([Internship.deleteMany({}), ChangeRequest.deleteMany({}), YearSettings.deleteMany({})]);
-  await getAuditLogModel(getSharedDb()).deleteMany({});
-  await Internship.create([
+  await resetTestDb();
+  await seedStudents('2026', [
     {
       uid: '2022300001', name: 'Asha Patil', phone: '9000000001', companyName: 'Acme',
       internshipTitle: 'Data intern', companyLocation: 'Pune', startDate: new Date('2026-01-05T00:00:00Z'),
@@ -103,14 +86,14 @@ describe('PATCH /api/me/internship (student)', () => {
       status: 'pending', fields: { phone: { from: '9000000001', to: '9123456789' } },
     });
     expect((await record('2022300001')).phone).toBe('9000000001');
-    const entry = await auditFor('me.internship.update');
+    const entry = await waitForAudit('me.internship.update');
     expect(entry.details).toMatchObject({ uid: '2022300001', requested: [{ field: 'phone', from: '9000000001', to: '9123456789' }] });
   });
 
   it('applies the new phone number once the office approves it', async () => {
     await as('asha').patch('/api/me/internship', { phone: '9123456789' });
-    const { _id: id } = await ChangeRequest.findOne({ uid: '2022300001' }).lean();
-    const res = await as('staff1').post(`/api/change-requests/${id}/approve`);
+    const [pending] = await reviewsRepo.listChangeRequestsByStatus('2026', 'pending');
+    const res = await as('staff1').post(`/api/change-requests/${pending._id}/approve`);
     expect(res.body.data).toMatchObject({ applied: ['phone'], conflicts: [] });
     expect((await record('2022300001')).phone).toBe('9123456789');
   });
@@ -137,7 +120,7 @@ describe('PATCH /api/me/internship (student)', () => {
     });
     expect(res.status).toBe(200);
     const stored = await record('2022300001');
-    expect(stored).toMatchObject({ uid: '2022300001', companyName: 'Acme', external_marks: 0 });
+    expect(stored).toMatchObject({ uid: '2022300001', companyName: 'Acme', external_marks: null });
     expect((await as('asha').patch('/api/me/internship', { companyName: 'Hacked' })).status).toBe(400);
   });
 
@@ -146,22 +129,23 @@ describe('PATCH /api/me/internship (student)', () => {
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('VALIDATION_FAILED');
     expect((await record('2022300001')).phone).toBe('9000000001');
-    expect(await ChangeRequest.countDocuments()).toBe(0);
+    expect(await countRequests()).toBe(0);
   });
 
   it('keeps one open request per student: sending again adds to it, sending the stored value withdraws', async () => {
     await as('asha').patch('/api/me/internship', { companyLocation: 'Mumbai' });
     await as('asha').patch('/api/me/internship', { internshipTitle: 'ML intern' });
-    expect(await ChangeRequest.countDocuments({ status: 'pending' })).toBe(1);
-    expect(Object.keys((await ChangeRequest.findOne().lean()).fields).sort()).toEqual(['companyLocation', 'internshipTitle']);
+    expect(await countRequests('pending')).toBe(1);
+    const [reqDoc] = await reviewsRepo.listChangeRequestsByStatus('2026', 'pending');
+    expect(Object.keys(reqDoc.fields).sort()).toEqual(['companyLocation', 'internshipTitle']);
 
     await as('asha').patch('/api/me/internship', { companyLocation: 'Pune', internshipTitle: 'Data intern' });
-    expect(await ChangeRequest.countDocuments()).toBe(0);
+    expect(await countRequests()).toBe(0);
     expect((await as('asha').get('/api/me/internship')).body.data.pendingChange).toBeNull();
   });
 
   it('is refused while the year is locked', async () => {
-    await YearSettings.create({ key: 'default', locked: true, lockedAt: new Date(), lockedBy: 'root' });
+    await settingsRepo.setYearLock('2026', { locked: true, lockedBy: 'root' });
     const res = await as('asha').patch('/api/me/internship', { phone: '9123456789' });
     expect(res.status).toBe(423);
     expect((await record('2022300001')).phone).toBe('9000000001');
@@ -176,10 +160,11 @@ describe('PATCH /api/me/internship (student)', () => {
 describe('office change-request queue', () => {
   const requestFromAsha = async () => {
     await as('asha').patch('/api/me/internship', { endDate: '2026-05-30', internshipTitle: 'ML intern' });
-    return (await ChangeRequest.findOne({ uid: '2022300001' }).lean())._id;
+    const [pending] = await reviewsRepo.listChangeRequestsByStatus('2026', 'pending');
+    return pending._id;
   };
 
-  it('lists open requests with who asked and old → new values', async () => {
+  it('lists open requests with who asked and old -> new values', async () => {
     await requestFromAsha();
     const res = await as('staff1').get('/api/change-requests');
     expect(res.status).toBe(200);
@@ -199,7 +184,7 @@ describe('office change-request queue', () => {
     expect(stored.internshipTitle).toBe('ML intern');
     expect(new Date(stored.endDate).toISOString()).toBe('2026-05-30T00:00:00.000Z');
 
-    const entry = await auditFor('change-requests.approve');
+    const entry = await waitForAudit('change-requests.approve');
     expect(entry.details).toMatchObject({ uid: '2022300001' });
     expect(entry.details.changes.map((c) => c.field).sort()).toEqual(['endDate', 'internshipTitle']);
     expect((await as('asha').get('/api/me/internship')).body.data.pendingChange).toBeNull();
@@ -209,8 +194,8 @@ describe('office change-request queue', () => {
     await as('asha').patch('/api/me/internship', { phone: '9123456789' });
     const id = await requestFromAsha();
     await as('staff1').post(`/api/change-requests/${id}/approve`);
-    await auditFor('change-requests.approve');
-    await new Promise((r) => setTimeout(r, 100)); // both audit writes land after their responses
+    await waitForAudit('change-requests.approve');
+    await new Promise((r) => setTimeout(r, 100));
 
     const student = await record('2022300001');
     const res = await as('staff1').get(`/api/internships/${student._id}/history`);
@@ -222,7 +207,7 @@ describe('office change-request queue', () => {
 
   it('never overwrites a value the office changed after the student asked', async () => {
     const id = await requestFromAsha();
-    await Internship.updateOne({ uid: '2022300001' }, { internshipTitle: 'Corrected by office' });
+    await query("UPDATE portal.internships SET internship_title = 'Corrected by office' WHERE year = '2026' AND uid = '2022300001'");
     const res = await as('staff1').post(`/api/change-requests/${id}/approve`);
     expect(res.body.data).toMatchObject({ applied: ['endDate'], conflicts: ['internshipTitle'] });
     expect((await record('2022300001')).internshipTitle).toBe('Corrected by office');
@@ -250,11 +235,11 @@ describe('office change-request queue', () => {
     await as('staff1').post(`/api/change-requests/${id}/reject`, { note: 'Wrong year' });
     const res = await as('asha').patch('/api/me/internship', { endDate: '2026-06-15' });
     expect(res.body.data.pendingChange.status).toBe('pending');
-    expect(await ChangeRequest.countDocuments({ status: 'pending' })).toBe(1);
+    expect(await countRequests('pending')).toBe(1);
   });
 
   it('answers 404 for an unknown or malformed id', async () => {
-    expect((await as('staff1').post(`/api/change-requests/${new mongoose.Types.ObjectId()}/approve`)).status).toBe(404);
+    expect((await as('staff1').post(`/api/change-requests/${generateObjectId()}/approve`)).status).toBe(404);
     expect((await as('staff1').post('/api/change-requests/not-an-id/approve')).status).toBe(400);
   });
 

@@ -1,30 +1,27 @@
 /**
- * Weekly reports by students (ROLE_ACCESS_PLAN T8): a summary and a link per week,
- * stored where the office's Excel import and viewer already look, with the
- * completed count kept consistent with the import's rule.
+ * Weekly reports by students (ROLE_ACCESS_PLAN T8) on PostgreSQL.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  clearAllCaches,
+  seedStudents,
+  query,
+  waitForAudit,
+  internshipsRepo,
+  settingsRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb, getSharedDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
-const { getYearSettingsModel } = require('../models/YearSettings');
-const { getAuditLogModel } = require('../models/AuditLog');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -50,29 +47,41 @@ const as = (id) => {
 };
 const LINK = 'https://drive.google.com/file/d/abc123/view';
 
-let mongo;
-let Internship;
-let YearSettings;
-const asha = () => Internship.findOne({ uid: '2022300001' }).lean();
+const asha = () => internshipsRepo.findInternshipByUid('2026', '2022300001');
+const setOpenWeeks = async (weeks) => {
+  await settingsRepo.getYearSettings('2026');
+  await query(
+    `INSERT INTO portal.year_settings (year, id, open_weeks)
+     VALUES ('2026', '666666666666666666666666', $1::int[])
+     ON CONFLICT (year) DO UPDATE SET open_weeks = EXCLUDED.open_weeks, updated_at = now()`,
+    [weeks],
+  );
+  clearAllCaches();
+};
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  Internship = getInternshipModel(db);
-  YearSettings = getYearSettingsModel(db);
-  await getEvaluationSettingsModel(db).create({ key: 'default', totalWeeks: 6 });
+  await setupTestDb();
+  await settingsRepo.upsertEvaluationSettings('2026', {
+    totalWeeks: 6,
+    weights: {
+      meetingAttendance: 10,
+      weeklyReports: 30,
+      finalReport: 10,
+      industryEvaluation: 20,
+      externalViva: 15,
+      internalViva: 15,
+    },
+  });
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 beforeEach(async () => {
-  await Promise.all([Internship.deleteMany({}), YearSettings.deleteMany({})]);
-  // Most tests are about saving, so every week starts open; the "open weeks" tests close them.
-  await YearSettings.create({ key: 'default', openWeeks: [1, 2, 3, 4, 5, 6] });
-  // Week 1 arrived earlier through the office's Excel import (text only).
-  await Internship.create({
+  await query("DELETE FROM portal.internships WHERE year = '2026'");
+  await query("DELETE FROM portal.year_settings WHERE year = '2026'");
+  clearAllCaches();
+  await setOpenWeeks([1, 2, 3, 4, 5, 6]);
+  await seedStudents('2026', {
     uid: '2022300001', name: 'Asha Patil', weekly_report_data: { week1: 'Imported summary' }, weekly_reports_completed: 1,
   });
 });
@@ -101,7 +110,7 @@ describe('PUT /api/me/weekly-reports/:week', () => {
     expect(stored.weekly_reports_completed).toBe(2);
   });
 
-  it('stores text starting with "$" as text (not read as a database field reference)', async () => {
+  it('stores text starting with "$" as text', async () => {
     const res = await as('asha').put('/api/me/weekly-reports/2', { summary: '$100 stipend arrived; $weekly_reports_completed', link: LINK });
     expect(res.status).toBe(200);
     expect((await asha()).weekly_report_data.week2).toBe('$100 stipend arrived; $weekly_reports_completed');
@@ -124,7 +133,7 @@ describe('PUT /api/me/weekly-reports/:week', () => {
   it('refuses bad input, and saves nothing', async () => {
     const bad = [
       ['0', { summary: 'x', link: LINK }],
-      ['7', { summary: 'x', link: LINK }], // beyond the year's 6 weeks
+      ['7', { summary: 'x', link: LINK }],
       ['two', { summary: 'x', link: LINK }],
       ['2', { summary: '   ', link: LINK }],
       ['2', { summary: 'x'.repeat(2001), link: LINK }],
@@ -142,9 +151,7 @@ describe('PUT /api/me/weekly-reports/:week', () => {
   });
 
   it('is refused once the office locks weekly reports, with no override for students', async () => {
-    await YearSettings.updateOne({ key: 'default' }, {
-      $set: { marksLocks: [{ field: 'weekly_reports_completed', lockedAt: new Date(), lockedBy: 'root' }] },
-    });
+    await settingsRepo.setMarksComponentLock('2026', { field: 'weekly_reports_completed', locked: true, lockedBy: 'root' });
     const res = await as('asha').put('/api/me/weekly-reports/2', { summary: 'Late', link: LINK });
     expect(res.status).toBe(423);
     expect((await as('asha').get('/api/me/weekly-reports')).body.data.locked).toBe(true);
@@ -152,21 +159,13 @@ describe('PUT /api/me/weekly-reports/:week', () => {
   });
 
   it('is refused while the year is locked', async () => {
-    await YearSettings.updateOne({ key: 'default' }, { $set: { locked: true, lockedAt: new Date(), lockedBy: 'root' } });
+    await settingsRepo.setYearLock('2026', { locked: true, lockedBy: 'root' });
     expect((await as('asha').put('/api/me/weekly-reports/2', { summary: 'x', link: LINK })).status).toBe(423);
   });
 
   it('is recorded in the audit log for the student', async () => {
     await as('asha').put('/api/me/weekly-reports/4', { summary: 'Deployed', link: LINK });
-    let entry = null;
-    for (let i = 0; i < 150 && !entry; i += 1) {
-      // Earlier tests write entries for other weeks, so look for this exact one.
-      // eslint-disable-next-line no-await-in-loop
-      entry = await getAuditLogModel(getSharedDb())
-        .findOne({ action: 'me.weekly-report.submit', 'details.week': 4 }).lean();
-      // eslint-disable-next-line no-await-in-loop
-      if (!entry) await new Promise((r) => setTimeout(r, 30));
-    }
+    const entry = await waitForAudit('me.weekly-report.submit', (e) => e.details?.week === 4, 100);
     expect(entry?.details).toMatchObject({ uid: '2022300001', week: 4, action: 'submitted' });
   });
 
@@ -177,7 +176,7 @@ describe('PUT /api/me/weekly-reports/:week', () => {
 });
 
 describe('weeks the admin opens', () => {
-  const openOnly = (...weeks) => YearSettings.updateOne({ key: 'default' }, { $set: { openWeeks: weeks } });
+  const openOnly = (...weeks) => setOpenWeeks(weeks);
 
   it('marks each week open or closed for the student', async () => {
     await openOnly(3);
@@ -189,7 +188,7 @@ describe('weeks the admin opens', () => {
     await openOnly(3);
     expect((await as('asha').put('/api/me/weekly-reports/3', { summary: 'Week three', link: LINK })).status).toBe(200);
 
-    for (const week of ['2', '1']) { // 2 is empty, 1 was already submitted
+    for (const week of ['2', '1']) {
       // eslint-disable-next-line no-await-in-loop
       const res = await as('asha').put(`/api/me/weekly-reports/${week}`, { summary: 'Sneaky', link: LINK });
       expect({ week, status: res.status, code: res.body.code }).toEqual({ week, status: 403, code: 'WEEK_NOT_OPEN' });
@@ -199,7 +198,8 @@ describe('weeks the admin opens', () => {
   });
 
   it('nothing is open in a new year until the admin opens a week', async () => {
-    await YearSettings.deleteMany({});
+    await query("DELETE FROM portal.year_settings WHERE year = '2026'");
+    clearAllCaches();
     expect((await as('asha').get('/api/me/weekly-reports')).body.data.weeks.some((w) => w.open)).toBe(false);
     expect((await as('asha').put('/api/me/weekly-reports/2', { summary: 'x', link: LINK })).status).toBe(403);
   });
@@ -216,13 +216,7 @@ describe('weeks the admin opens', () => {
     expect(closed.body.data.openWeeks).toEqual([]);
     expect((await as('asha').put('/api/me/weekly-reports/4', { summary: 'Too late', link: LINK })).status).toBe(403);
 
-    let entry = null;
-    for (let i = 0; i < 150 && !entry; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      entry = await getAuditLogModel(getSharedDb()).findOne({ action: 'weekly.open-change', 'details.open': false }).lean();
-      // eslint-disable-next-line no-await-in-loop
-      if (!entry) await new Promise((r) => setTimeout(r, 30));
-    }
+    const entry = await waitForAudit('weekly.open-change', (e) => e.details?.open === false, 100);
     expect(entry?.details).toMatchObject({ week: 4, open: false });
   });
 

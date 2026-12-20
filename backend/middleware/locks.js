@@ -1,32 +1,9 @@
-/**
- * Year lock and marks locks.
- *
- * The rule (product decisions D2 and D4):
- *   - nothing locked      → normal role rules apply
- *   - locked, staff       → refused (423 Locked)
- *   - locked, admin       → allowed only with a reason in the X-Lock-Override-Reason
- *                           header; the reason is written to the audit log
- *
- * 423 responses carry `requiresReason: true` for admins, so the frontend can ask
- * for a reason and retry the same request.
- */
-const { getYearDb } = require('../db/connection');
-const { getYearSettingsModel } = require('../models/YearSettings');
+const { getYearSettings } = require('../db/repositories/settingsRepo');
 const { recordAudit } = require('./audit');
 
 const OVERRIDE_HEADER = 'x-lock-override-reason';
 const MIN_REASON_LENGTH = 5;
 
-const getYearSettings = async (year) => {
-  const YearSettings = getYearSettingsModel(getYearDb(year));
-  const settings = await YearSettings.findOne({ key: 'default' }).lean();
-  return settings || { locked: false, marksLocks: [] };
-};
-
-/**
- * Decides whether this caller may change something that is locked.
- * Returns null when allowed (and notes the override on req), otherwise the refusal.
- */
 const lockDecision = (req, what) => {
   if (req.user?.role !== 'admin') {
     return {
@@ -35,7 +12,6 @@ const lockDecision = (req, what) => {
     };
   }
 
-  // Header values are ASCII-only, so the frontend URI-encodes the reason.
   let reason = '';
   try {
     reason = decodeURIComponent(String(req.headers[OVERRIDE_HEADER] || '')).trim();
@@ -54,30 +30,26 @@ const lockDecision = (req, what) => {
   return null;
 };
 
-// POSTs that only read or compute: allowed even when the year is locked.
 const READ_ONLY_POSTS = new Set([
   '/groups/export',
   '/groups/export-single',
   '/groups/export-random',
   '/groups/check-assignment',
   '/groups/random-pick',
-  '/upload/excel', // parse only
+  '/upload/excel',
 ]);
 
 const isReadOnlyRequest = (req) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
   if (req.method !== 'POST') return false;
   if (READ_ONLY_POSTS.has(req.path)) return true;
-  if (req.path === '/groups/generate' && !req.body?.assignToGroups) return true; // preview
-  if (req.path === '/upload/import' && req.body?.dryRun) return true; // preview
+  if (req.path === '/groups/generate' && !req.body?.assignToGroups) return true;
+  if (req.path === '/upload/import' && req.body?.dryRun) return true;
   return false;
 };
 
-// Not year data: lock management, the shared sender-email list, the audit trail, accounts,
-// and announcements ("results are out" naturally comes after the year is locked).
 const EXEMPT_PREFIXES = ['/year-settings', '/sender-emails', '/audit-logs', '/users', '/notices'];
 
-/** Mounted on /api after authentication: refuses writes to a locked year. */
 const enforceYearLock = async (req, res, next) => {
   if (isReadOnlyRequest(req) || EXEMPT_PREFIXES.some((prefix) => req.path.startsWith(prefix))) {
     return next();
@@ -89,7 +61,6 @@ const enforceYearLock = async (req, res, next) => {
 
     const refusal = lockDecision(req, `Academic year ${req.year}`);
     if (refusal) {
-      // Attempts to change locked data are worth knowing about too.
       recordAudit(req, res, 'lock.refused', { lock: 'year' });
       return res.status(423).json({ success: false, ...refusal });
     }
@@ -101,10 +72,6 @@ const enforceYearLock = async (req, res, next) => {
   }
 };
 
-/**
- * For routes that change marks. Returns true if the write may go ahead; otherwise it
- * has already sent the 423 response.
- */
 const ensureMarksWritable = async (req, res, fields) => {
   const settings = await getYearSettings(req.year);
   const locked = fields.filter((field) => (settings.marksLocks || []).some((l) => l.field === field));

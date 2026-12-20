@@ -1,25 +1,18 @@
 /**
- * The marks-import routes against a real (in-memory) MongoDB, with real .xlsx uploads.
+ * The marks-import routes against PostgreSQL, with real .xlsx uploads.
  */
 const express = require('express');
 const request = require('supertest');
-const mongoose = require('mongoose');
 const xlsx = require('xlsx');
-const { MongoMemoryServer } = require('mongodb-memory-server');
-
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
-
-const { getYearDb, getSharedDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getAuditLogModel } = require('../models/AuditLog');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  seedStudents,
+  waitForAudit,
+  internshipsRepo,
+} = require('../testHelpers/postgresTestDb');
 const uploadRoutes = require('../routes/upload');
-
-jest.setTimeout(120000);
-
-let mongo;
-let Internship;
-let AuditLog;
 
 const buildApp = () => {
   const app = express();
@@ -43,37 +36,23 @@ const upload = (type, rows) => request(buildApp())
   .post(`/api/upload/evaluation/${type}`)
   .attach('file', sheet(rows), 'marks.xlsx');
 
-const waitForAudit = async (action) => {
-  for (let i = 0; i < 50; i += 1) {
-    const entry = await AuditLog.findOne({ action }).lean();
-    if (entry) return entry;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return null;
-};
-
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  Internship = getInternshipModel(getYearDb('2026'));
-  AuditLog = getAuditLogModel(getSharedDb());
+  await setupTestDb();
 });
 
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 
 beforeEach(async () => {
-  await Internship.deleteMany({});
-  await AuditLog.deleteMany({});
-  await Internship.create([
+  await resetTestDb();
+  await seedStudents('2026', [
     { uid: 'A1', name: 'Asha', external_viva_marks: 10 },
     { uid: 'B2', name: 'Bilal', external_viva_marks: 20 },
   ]);
 });
 
-const marksOf = async (uid) => (await Internship.findOne({ uid }).lean()).external_viva_marks;
+const marksOf = async (uid) => (await internshipsRepo.findInternshipByUid('2026', uid)).external_viva_marks;
 
 describe('POST /api/upload/evaluation/external-viva-marks', () => {
   it('applies valid marks, keeps decimals, and reports unknown UIDs', async () => {
@@ -122,7 +101,7 @@ describe('POST /api/upload/evaluation/meeting-attendance', () => {
       { uid: 'B2', meeting_attended: 0 },
     ]);
     expect(res.status).toBe(200);
-    expect((await Internship.findOne({ uid: 'A1' }).lean()).meeting_attended).toBe(1);
-    expect((await Internship.findOne({ uid: 'B2' }).lean()).meeting_attended).toBe(0);
+    expect((await internshipsRepo.findInternshipByUid('2026', 'A1')).meeting_attended).toBe(1);
+    expect((await internshipsRepo.findInternshipByUid('2026', 'B2')).meeting_attended).toBe(0);
   });
 });

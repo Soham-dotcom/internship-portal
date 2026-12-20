@@ -5,7 +5,7 @@ import {
   isOfficeRole, isEvaluatorRole,
 } from '../auth/session';
 import { toast } from '../ui/feedback';
-import { getYearSettings, logout } from '../api/axios';
+import { getYearSettingsCached, logout } from '../api/axios';
 
 // "SPIT Navy" layout (approved UI concept, 2026-11-02): office staff get a navy sidebar;
 // students and evaluators, who only have a few pages, get a white top bar with tabs.
@@ -154,7 +154,7 @@ const Layout = ({ children }) => {
   useEffect(() => {
     if (!office) return undefined;
     let active = true;
-    getYearSettings()
+    getYearSettingsCached()
       .then((response) => { if (active) setYearLock(response.data.data); })
       .catch(() => { if (active) setYearLock(null); }); // banner is informational only
     return () => { active = false; };

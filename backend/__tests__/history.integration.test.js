@@ -1,27 +1,19 @@
 /**
- * Per-student history (A16) and the admin audit-log search (A15), on an in-memory
- * replica set, driven through the real routes so the audit entries are real.
+ * Per-student history (A16) and the admin audit-log search (A15) against PostgreSQL,
+ * driven through the real routes so the audit entries and GIN target_uids index are exercised.
  */
 const express = require('express');
 const request = require('supertest');
-const mongoose = require('mongoose');
 const xlsx = require('xlsx');
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
-
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
-
-const { getYearDb, getSharedDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getImportBatchModel } = require('../models/ImportBatch');
-const { getAuditLogModel } = require('../models/AuditLog');
+const {
+  generateObjectId,
+  setupTestDb,
+  teardownTestDb,
+  query,
+  waitForAudit,
+  internshipsRepo,
+} = require('../testHelpers/postgresTestDb');
 const { errorHandler } = require('../middleware/errorHandler');
-
-jest.setTimeout(180000);
-
-let replSet;
-let Internship;
-let AuditLog;
 
 const app = (() => {
   const a = express();
@@ -51,31 +43,19 @@ const sheet = (rows) => {
   return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
 };
 
-// Audit writes happen just after each response; wait until they have all landed.
 const waitForAuditCount = async (count) => {
   for (let i = 0; i < 100; i += 1) {
-    if (await AuditLog.countDocuments() >= count) return;
+    // eslint-disable-next-line no-await-in-loop
+    const { rows } = await query('SELECT count(*)::int AS cnt FROM portal.audit_logs');
+    if (rows[0].cnt >= count) return;
+    // eslint-disable-next-line no-await-in-loop
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 };
 
-beforeAll(async () => {
-  replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(replSet.getUri());
-  const db = getYearDb('2026');
-  Internship = getInternshipModel(db);
-  AuditLog = getAuditLogModel(getSharedDb());
-  await Promise.all([Internship.init(), getImportBatchModel(db).init()]);
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  if (replSet) await replSet.stop();
-});
-
 let studentId;
 beforeAll(async () => {
-  // A realistic life of one student record, through the real routes.
+  await setupTestDb();
   const created = await as('staff').post('/api/internships').send({ uid: 'H1', name: 'Hema', companyName: 'Acme' });
   studentId = created.body.data._id;
   await as('staff').put(`/api/internships/${studentId}`).send({ companyName: 'Globex' });
@@ -86,6 +66,10 @@ beforeAll(async () => {
   await as('staff').delete(`/api/internships/${studentId}`);
   await as('admin').post(`/api/internships/${studentId}/restore`);
   await waitForAuditCount(6);
+});
+
+afterAll(async () => {
+  await teardownTestDb();
 });
 
 describe('GET /api/internships/:id/history', () => {
@@ -110,18 +94,17 @@ describe('GET /api/internships/:id/history', () => {
     expect(edit.changes).toEqual([{ field: 'companyName', from: 'Acme', to: 'Globex' }]);
 
     const marks = history.find((h) => h.action === 'Marks edited');
-    expect(marks.changes).toEqual([{ field: 'external_marks', from: 0, to: 70 }]);
+    expect(marks.changes).toEqual([{ field: 'external_marks', from: null, to: 70 }]);
 
-    // From a bulk import, only this student's line, with the field name filled in.
     const imported = history.find((h) => h.action === 'Internal viva marks imported');
-    expect(imported.changes).toEqual([{ field: 'internal_viva_marks', from: 0, to: 33 }]);
+    expect(imported.changes).toEqual([{ field: 'internal_viva_marks', from: null, to: 33 }]);
 
     const sheetUpdate = history.find((h) => h.action === 'Details updated by spreadsheet import');
     expect(sheetUpdate.changes).toEqual([{ field: 'remarks', from: '', to: 'late joiner' }]);
   });
 
   it('returns 404 for an unknown student', async () => {
-    const res = await as('staff').get(`/api/internships/${new mongoose.Types.ObjectId()}/history`);
+    const res = await as('staff').get(`/api/internships/${generateObjectId()}/history`);
     expect(res.status).toBe(404);
   });
 });
@@ -156,11 +139,7 @@ describe('GET /api/audit-logs', () => {
     expect(ok.status).toBe(200);
     expect((await as('staff').post('/api/audit-logs/export').send({ kind: 'everything' })).status).toBe(400);
 
-    let entry = null;
-    for (let i = 0; i < 50 && !entry; i += 1) {
-      entry = await AuditLog.findOne({ action: 'export.client', success: true }).lean();
-      if (!entry) await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    const entry = await waitForAudit('export.client', (e) => e.success === true);
     expect(entry.actorUsername).toBe('test-staff');
     expect(entry.details).toEqual({ kind: 'student-records', rows: 409 });
   });
@@ -177,12 +156,12 @@ describe('company name used by analytics', () => {
   it('is filled in when a student is added or their company is edited, like an import does', async () => {
     const created = await as('staff').post('/api/internships').send({ uid: 'C1', name: 'Chitra', companyName: 'Globex Pvt Ltd' });
     expect(created.status).toBe(201);
-    let doc = await Internship.findOne({ uid: 'C1' }).lean();
+    let doc = await internshipsRepo.findInternshipByUid('2026', 'C1');
     expect(doc.standardized_company_name).toBe(normalizeCompanyName('Globex Pvt Ltd'));
     expect(doc.standardized_company_name).not.toBe('');
 
     await as('staff').put(`/api/internships/${created.body.data._id}`).send({ companyName: 'Initech' });
-    doc = await Internship.findOne({ uid: 'C1' }).lean();
+    doc = await internshipsRepo.findInternshipByUid('2026', 'C1');
     expect(doc.standardized_company_name).toBe(normalizeCompanyName('Initech'));
   });
 });

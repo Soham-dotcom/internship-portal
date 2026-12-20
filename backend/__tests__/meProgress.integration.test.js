@@ -1,32 +1,28 @@
 /**
- * The student's progress tracker (roadmap 8.3 / ROLE_ACCESS_PLAN T8c):
- * what's done, what's waiting for the office, and what needs the student's attention.
+ * The student's progress tracker (roadmap 8.3 / ROLE_ACCESS_PLAN T8c) on PostgreSQL.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  clearAllCaches,
+  seedStudents,
+  seedExaminers,
+  seedGroups,
+  query,
+  settingsRepo,
+  reviewsRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getMentorModel } = require('../models/Mentor');
-const { getInternalMentorModel } = require('../models/InternalMentor');
-const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
-const { getYearSettingsModel } = require('../models/YearSettings');
-const { getChangeRequestModel } = require('../models/ChangeRequest');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const student = (id, uid) => ({ ...base, _id: id, username: uid, role: 'student', link: { uid } });
@@ -44,26 +40,28 @@ const app = (() => {
   a.use(errorHandler);
   return a;
 })();
-const progressOf = async (id) => {
-  const res = await request(app).get('/api/me/progress')
-    .set({ Authorization: `Bearer ${jwt.sign({ sub: id, year: '2026', tv: 0 }, process.env.JWT_SECRET)}` });
-  return res;
-};
+const progressOf = (id) => request(app).get('/api/me/progress')
+  .set({ Authorization: `Bearer ${jwt.sign({ sub: id, year: '2026', tv: 0 }, process.env.JWT_SECRET)}` });
 const step = (res, key) => res.body.data.steps.find((s) => s.key === key);
 
 const LINK = 'https://drive.google.com/file/d/x/view';
 const verified = { link: LINK, status: 'verified', submittedAt: new Date(), reviewedAt: new Date(), reviewedBy: 'helper' };
 const allWeeks = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`week${i + 1}`, `Week ${i + 1} summary`]));
 
-let mongo;
-let YearSettings;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  YearSettings = getYearSettingsModel(db);
-  await getEvaluationSettingsModel(db).create({ key: 'default', totalWeeks: 8 });
-  const [, done, mixed] = await getInternshipModel(db).create([
+  await setupTestDb();
+  await settingsRepo.upsertEvaluationSettings('2026', {
+    totalWeeks: 8,
+    weights: {
+      meetingAttendance: 10,
+      weeklyReports: 30,
+      finalReport: 10,
+      industryEvaluation: 20,
+      externalViva: 15,
+      internalViva: 15,
+    },
+  });
+  const [, done, mixed] = await seedStudents('2026', [
     { uid: '2022300001', name: 'Fresh Student' },
     {
       uid: '2022300002', name: 'All Done', startDate: new Date('2026-01-05'), endDate: new Date('2026-05-30'),
@@ -79,21 +77,25 @@ beforeAll(async () => {
       },
     },
   ]);
-  const [lead] = await getMentorModel(db).create([{ name: 'Lead', email: 'lead@company.com' }]);
-  const [prof] = await getInternalMentorModel(db).create([{ name: 'Prof', email: 'prof@spit.ac.in' }]);
-  await getGroupModel(db).create([
+  const [lead] = await seedExaminers('2026', 'external', [{ name: 'Lead', email: 'lead@company.com' }]);
+  const [prof] = await seedExaminers('2026', 'internal', [{ name: 'Prof', email: 'prof@spit.ac.in' }]);
+  await seedGroups('2026', [
     { name: 'Group 1', students: [done._id], externalMentor: lead._id, internalMentor: prof._id },
     { name: 'Group 2', students: [mixed._id], externalMentor: lead._id },
   ]);
-  await getChangeRequestModel(db).create({
-    studentId: mixed._id, uid: '2022300003', fields: { startDate: { from: null, to: new Date('2026-01-05') } },
+  await reviewsRepo.saveStudentChangeRequest('2026', {
+    student: mixed,
+    requested: { startDate: new Date('2026-01-05') },
+    by: '2022300003',
   });
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
-beforeEach(async () => { await YearSettings.deleteMany({}); });
+beforeEach(async () => {
+  await query("DELETE FROM portal.year_settings WHERE year = '2026'");
+  clearAllCaches();
+});
 
 describe('GET /api/me/progress', () => {
   it('a new student: the record exists, everything else is still to do', async () => {
@@ -112,7 +114,7 @@ describe('GET /api/me/progress', () => {
   });
 
   it('a student who has finished everything, after results are published', async () => {
-    await YearSettings.create({ key: 'default', resultsPublishedAt: new Date(), resultsPublishedBy: 'root' });
+    await settingsRepo.setResultsPublished('2026', { published: true, publishedBy: 'root' });
     const res = await progressOf('done');
     expect(res.body.data.steps.every((s) => s.status === 'done')).toBe(true);
     expect(res.body.data.summary).toEqual({ done: 6, total: 6 });
@@ -121,12 +123,9 @@ describe('GET /api/me/progress', () => {
 
   it('shows what is in progress and what needs the student\'s attention', async () => {
     const res = await progressOf('mixed');
-    // Only the industry evaluator is assigned so far.
     expect(step(res, 'group')).toMatchObject({ status: 'in_progress' });
-    // Dates requested, waiting for the office.
     expect(step(res, 'dates')).toMatchObject({ status: 'in_progress' });
     expect(step(res, 'weeklyReports')).toMatchObject({ status: 'in_progress', count: 3, of: 8 });
-    // A rejected document needs the student to act.
     expect(step(res, 'documents')).toMatchObject({ status: 'attention' });
     expect(step(res, 'documents').detail).toMatch(/Final report/);
     expect(step(res, 'results')).toMatchObject({ status: 'todo' });

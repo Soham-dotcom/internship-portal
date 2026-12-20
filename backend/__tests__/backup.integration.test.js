@@ -1,11 +1,12 @@
-/**
- * Backup → encrypt → decrypt → restore round trip against a real (in-memory) MongoDB.
- *
- * A backup that has never been restored is not a backup. This test restores one
- * and checks that documents, types (ObjectId, Date) and unique indexes survive.
- */
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  seedStudents,
+  seedGroups,
+  usersRepo,
+  internshipsRepo,
+} = require('../testHelpers/postgresTestDb');
 const {
   createBackup,
   serializeBackup,
@@ -13,96 +14,81 @@ const {
   restoreBackup,
 } = require('../utils/backup');
 
-jest.setTimeout(120000);
-
-let mongo;
-let client;
-
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  client = mongoose.connection.getClient();
+  await setupTestDb();
 });
 
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 
 beforeEach(async () => {
-  const { databases } = await client.db().admin().listDatabases();
-  await Promise.all(databases
-    .filter((d) => d.name.startsWith('t-'))
-    .map((d) => client.db(d.name).dropDatabase()));
-
-  const year = client.db('t-year-2026');
-  await year.collection('internships').createIndex({ uid: 1 }, { unique: true });
-  await year.collection('internships').insertMany([
+  await resetTestDb();
+  await usersRepo.createUser({ username: 'admin', passwordHash: 'hash', role: 'admin' });
+  const [s1] = await seedStudents('2026', [
     { uid: 'A1', name: 'Asha', external_marks: 80, startDate: new Date('2026-01-05T00:00:00Z') },
     { uid: 'B2', name: 'Bilal', external_marks: 0 },
   ]);
-  const group = await year.collection('groups').insertOne({ name: 'Group 1', students: [] });
-  await year.collection('groups').updateOne({ _id: group.insertedId }, { $set: { mentor: new mongoose.Types.ObjectId() } });
-  await client.db('t-common').collection('users').insertOne({ username: 'admin', role: 'admin' });
+  await seedGroups('2026', { name: 'Group 1', students: [s1._id] });
 });
 
-const DBS = ['t-common', 't-year-2026'];
-
-describe('backup and restore', () => {
-  it('captures every collection of every listed database', async () => {
-    const backup = await createBackup(client, DBS);
-    expect(Object.keys(backup.databases).sort()).toEqual(DBS);
-    expect(backup.databases['t-year-2026'].internships.documents).toHaveLength(2);
-    expect(backup.databases['t-common'].users.documents).toHaveLength(1);
-    expect(backup.meta.counts['t-year-2026.internships']).toBe(2);
+describe('PostgreSQL encrypted backup and restore', () => {
+  it('captures every table of the portal schema', async () => {
+    const backup = await createBackup();
+    expect(backup.meta.engine).toBe('postgresql');
+    expect(backup.meta.counts['portal.internships']).toBe(2);
+    expect(backup.meta.counts['portal.users']).toBe(1);
+    expect(backup.meta.counts['portal.evaluation_groups']).toBe(1);
+    expect(backup.meta.counts['portal.group_members']).toBe(1);
   });
 
-  it('round-trips through encryption and restores exact documents, types and indexes', async () => {
-    const backup = await createBackup(client, DBS);
+  it('round-trips through AES-256-GCM encryption and restores exact rows, types and unique constraints', async () => {
+    const original = (await internshipsRepo.listInternships('2026')).sort((a, b) => a.uid.localeCompare(b.uid));
+    const backup = await createBackup();
     const encrypted = serializeBackup(backup, 'a long test passphrase');
     const decoded = deserializeBackup(encrypted, 'a long test passphrase');
 
-    await restoreBackup(client, decoded, { suffix: '-restored' });
+    await resetTestDb();
+    await restoreBackup(decoded);
 
-    const original = await client.db('t-year-2026').collection('internships').find().sort({ uid: 1 }).toArray();
-    const restored = await client.db('t-year-2026-restored').collection('internships').find().sort({ uid: 1 }).toArray();
+    const restored = (await internshipsRepo.listInternships('2026')).sort((a, b) => a.uid.localeCompare(b.uid));
     expect(restored).toEqual(original);
-    expect(restored[0]._id).toBeInstanceOf(mongoose.mongo.ObjectId);
     expect(restored[0].startDate).toBeInstanceOf(Date);
+    expect(restored[0].assignedGroupName).toBe('Group 1');
 
-    const indexes = await client.db('t-year-2026-restored').collection('internships').indexes();
-    expect(indexes.find((i) => i.key.uid === 1)?.unique).toBe(true);
+    // Unique constraint (year, uid) remains enforced after restore
+    await expect(seedStudents('2026', { uid: 'A1', name: 'Dup' })).rejects.toThrow();
   });
 
   it('refuses to decrypt with the wrong passphrase', async () => {
-    const backup = await createBackup(client, DBS);
+    const backup = await createBackup();
     const encrypted = serializeBackup(backup, 'right passphrase here');
     expect(() => deserializeBackup(encrypted, 'wrong passphrase here')).toThrow();
   });
 
   it('reads an unencrypted backup when no passphrase was used', async () => {
-    const backup = await createBackup(client, DBS);
+    const backup = await createBackup();
     const plain = serializeBackup(backup, null);
     expect(deserializeBackup(plain, null).meta.counts).toEqual(backup.meta.counts);
   });
 
-  it('refuses to restore over non-empty collections, and writes nothing', async () => {
-    const backup = await createBackup(client, DBS);
-    await client.db('t-common').collection('users').insertOne({ username: 'someone-new' });
+  it('refuses to restore over non-empty tables, and writes nothing', async () => {
+    const backup = await createBackup();
+    await usersRepo.createUser({ username: 'someone-new', passwordHash: 'x', role: 'staff' });
 
-    await expect(restoreBackup(client, backup, {})).rejects.toThrow(/not empty/);
-    // Nothing was written anywhere, including databases that were empty.
-    expect(await client.db('t-common').collection('users').countDocuments()).toBe(2);
+    await expect(restoreBackup(backup)).rejects.toThrow(/not empty/);
+    const { total } = await usersRepo.listUsers({ roles: null });
+    expect(total).toBe(2);
   });
 
   it('replaces existing data only when drop is explicitly requested', async () => {
-    const backup = await createBackup(client, DBS);
-    await client.db('t-year-2026').collection('internships').deleteMany({});
-    await client.db('t-year-2026').collection('internships').insertOne({ uid: 'WRONG' });
+    const backup = await createBackup();
+    await resetTestDb();
+    await seedStudents('2026', { uid: 'WRONG', name: 'Wrong' });
 
-    await restoreBackup(client, backup, { drop: true });
+    await restoreBackup(backup, { drop: true });
 
-    const uids = (await client.db('t-year-2026').collection('internships').find().toArray()).map((d) => d.uid).sort();
+    const uids = (await internshipsRepo.listInternships('2026')).map((d) => d.uid).sort();
     expect(uids).toEqual(['A1', 'B2']);
   });
 });

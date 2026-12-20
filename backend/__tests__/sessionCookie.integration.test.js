@@ -1,29 +1,22 @@
-/**
- * httpOnly cookie sessions (ROLE_ACCESS_PLAN T17): the browser never sees the token,
- * and cookie-authenticated writes need the CSRF header.
- */
 const express = require('express');
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  usersRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
 
-const { getSharedDb } = require('../db/connection');
-const { getUserModel } = require('../models/User');
 const { authRequired, requireYearAccess } = require('../middleware/auth');
 const authRoutes = require('../routes/auth');
 const {
   SESSION_COOKIE, CSRF_HEADER, sessionCookieOptions, readSessionToken,
 } = require('../utils/sessionCookie');
 
-jest.setTimeout(120000);
-
-let mongo;
-let User;
 const PASSWORD = 'correct horse battery staple';
 
 const buildApp = () => {
@@ -41,19 +34,16 @@ const sessionCookieOf = (res) => (res.headers['set-cookie'] || []).find((c) => c
 const cookiePair = (res) => sessionCookieOf(res).split(';')[0];
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  User = getUserModel(getSharedDb());
+  await setupTestDb();
 });
 
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 
 beforeEach(async () => {
-  await User.deleteMany({});
-  await User.create({ username: 'alice', passwordHash: await bcrypt.hash(PASSWORD, 4), role: 'admin' });
+  await resetTestDb();
+  await usersRepo.createUser({ username: 'alice', passwordHash: await bcrypt.hash(PASSWORD, 4), role: 'admin' });
 });
 
 describe('sign-in sets an httpOnly cookie', () => {

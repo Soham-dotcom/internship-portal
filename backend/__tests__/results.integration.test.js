@@ -1,34 +1,33 @@
 /**
- * Publishing results and a student's own results (ROLE_ACCESS_PLAN T9).
- * Marks reach students only after an admin publishes, independent of the year lock.
+ * Publishing results and a student's own results (ROLE_ACCESS_PLAN T9) on PostgreSQL.
+ * Also verifies nullable-marks upgrade: NULL = pending (no final score), 0 = genuine zero score.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  clearAllCaches,
+  seedStudents,
+  query,
+  waitForAudit,
+  settingsRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb, getSharedDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
-const { getYearSettingsModel } = require('../models/YearSettings');
-const { getAuditLogModel } = require('../models/AuditLog');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
   asha: { ...base, _id: 'asha', username: '2022300001', role: 'student', link: { uid: '2022300001' } },
   rohan: { ...base, _id: 'rohan', username: '2022300002', role: 'student', link: { uid: '2022300002' } },
+  zaid: { ...base, _id: 'zaid', username: '2022300003', role: 'student', link: { uid: '2022300003' } },
   admin1: { ...base, _id: 'admin1', username: 'root', role: 'admin' },
   staff1: { ...base, _id: 'staff1', username: 'helper', role: 'staff' },
   lead: { ...base, _id: 'lead', username: 'lead@company.com', role: 'external_evaluator', link: { email: 'lead@company.com' } },
@@ -50,32 +49,42 @@ const as = (id) => {
 };
 const publish = (published, who = 'admin1') => as(who).post('/api/year-settings/publish-results', { published });
 
-let mongo;
-let YearSettings;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  YearSettings = getYearSettingsModel(db);
-  await getEvaluationSettingsModel(db).create({ key: 'default', totalWeeks: 8 });
-  await getInternshipModel(db).create([
+  await setupTestDb();
+  await settingsRepo.upsertEvaluationSettings('2026', {
+    totalWeeks: 8,
+    weights: {
+      meetingAttendance: 10,
+      weeklyReports: 30,
+      finalReport: 10,
+      industryEvaluation: 20,
+      externalViva: 15,
+      internalViva: 15,
+    },
+  });
+  await seedStudents('2026', [
     {
       uid: '2022300001', name: 'Asha Patil', meeting_attended: 1, weekly_reports_completed: 7, final_report_submitted: 1,
       external_marks: 80, external_viva_marks: 33, internal_viva_marks: 30,
     },
-    // Industry marks not entered yet (0): no final score.
+    // Industry marks not entered yet (null): no final score.
     {
       uid: '2022300002', name: 'Rohan Shah', meeting_attended: 1, weekly_reports_completed: 8, final_report_submitted: 1,
+      external_marks: null, external_viva_marks: 20, internal_viva_marks: 20,
+    },
+    // Industry marks explicitly awarded 0: produces a real calculated final score!
+    {
+      uid: '2022300003', name: 'Zaid Khan', meeting_attended: 1, weekly_reports_completed: 8, final_report_submitted: 1,
       external_marks: 0, external_viva_marks: 20, internal_viva_marks: 20,
     },
   ]);
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 beforeEach(async () => {
-  await YearSettings.deleteMany({});
+  await query("DELETE FROM portal.year_settings WHERE year = '2026'");
+  clearAllCaches();
 });
 
 describe('before results are published', () => {
@@ -102,18 +111,12 @@ describe('publishing', () => {
     expect(res.body.data).toMatchObject({ resultsPublished: true, resultsPublishedBy: 'root' });
     expect((await as('staff1').get('/api/year-settings')).body.data.resultsPublished).toBe(true);
 
-    let entry = null;
-    for (let i = 0; i < 150 && !entry; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      entry = await getAuditLogModel(getSharedDb()).findOne({ action: 'year.results-publish', 'details.published': true }).lean();
-      // eslint-disable-next-line no-await-in-loop
-      if (!entry) await new Promise((r) => setTimeout(r, 30));
-    }
+    const entry = await waitForAudit('year.results-publish', (e) => e.details?.published === true, 100);
     expect(entry.details).toMatchObject({ published: true });
   });
 
   it('works on a locked year (lock first, then publish is the normal order)', async () => {
-    await YearSettings.create({ key: 'default', locked: true, lockedAt: new Date(), lockedBy: 'root' });
+    await settingsRepo.setYearLock('2026', { locked: true, lockedBy: 'root' });
     expect((await publish(true)).status).toBe(200);
   });
 });
@@ -130,11 +133,15 @@ describe('after publishing', () => {
       .toEqual({ key: 'weekly_reports_completed', label: 'Weekly reports', mark: 7, outOf: 8, percent: 88, weight: 30 });
   });
 
-  it('a student with a component not entered gets no final score yet', async () => {
+  it('a student with a component not entered (null) gets no final score yet, while explicit 0 produces a score', async () => {
     const res = await as('rohan').get('/api/me/results');
     expect(res.status).toBe(200);
     expect(res.body.data.finalScore).toBeNull();
     expect(JSON.stringify(res.body)).not.toContain('Asha');
+
+    const zeroRes = await as('zaid').get('/api/me/results');
+    expect(zeroRes.status).toBe(200);
+    expect(zeroRes.body.data.finalScore).toBe(62.5);
   });
 
   it('withdrawing hides results again', async () => {

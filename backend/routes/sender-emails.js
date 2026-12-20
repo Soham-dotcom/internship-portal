@@ -1,6 +1,9 @@
 const express = require('express');
-const { getSharedDb } = require('../db/connection');
-const { getSenderEmailModel } = require('../models/SenderEmail');
+const {
+  listSenderEmails,
+  senderEmailExists,
+  createSenderEmail,
+} = require('../db/repositories/settingsRepo');
 const { encryptString } = require('../utils/crypto');
 const { requireRole } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
@@ -11,11 +14,9 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim().toLowerCase());
 }
 
-// GET /api/sender-emails
 router.get('/', async (req, res) => {
   try {
-    const SenderEmail = getSenderEmailModel(getSharedDb());
-    const senders = await SenderEmail.find().sort({ email: 1 }).select('email createdAt updatedAt');
+    const senders = await listSenderEmails();
     return res.json({
       success: true,
       data: senders,
@@ -26,33 +27,26 @@ router.get('/', async (req, res) => {
   }
 });
 
-// POST /api/sender-emails
-// Admin only: stores a mail credential that lets the portal send as that address.
 router.post('/', requireRole('admin'), audit('sender-emails.create', (req) => ({
   email: String(req.body?.email || '').trim().toLowerCase(),
 })), async (req, res) => {
   try {
-    const SenderEmail = getSenderEmailModel(getSharedDb());
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
 
     if (!email || !isValidEmail(email)) {
       return res.status(400).json({ success: false, message: 'Valid email is required' });
     }
-
     if (!password || String(password).length < 4) {
       return res.status(400).json({ success: false, message: 'Password is required' });
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
-
-    const exists = await SenderEmail.exists({ email: normalizedEmail });
-    if (exists) {
+    if (await senderEmailExists(normalizedEmail)) {
       return res.status(409).json({ success: false, message: 'Sender email already exists' });
     }
 
     const encrypted = encryptString(password);
-
-    const sender = await SenderEmail.create({
+    const sender = await createSenderEmail({
       email: normalizedEmail,
       passwordEncrypted: encrypted,
     });

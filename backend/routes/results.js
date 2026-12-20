@@ -1,23 +1,13 @@
-/**
- * Official result sheet (roadmap 7.3 / ROLE_ACCESS_PLAN T9b): the office's view and
- * Excel export of final scores calculated by the server (utils/finalScore.js), the
- * same numbers students see once results are published. Office roles only.
- * Contract: docs/API_ROLES.md section 5.
- */
 const express = require('express');
 const xlsx = require('xlsx');
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
+const { query } = require('../db/connection');
+const { ALLOWED_BRANCHES } = require('../db/repositories/internshipsRepo');
+const { getEvaluationSettings } = require('../db/repositories/settingsRepo');
 const { getYearSettings } = require('../middleware/locks');
 const { audit } = require('../middleware/audit');
 const { computeResults } = require('../utils/finalScore');
 
 const router = express.Router();
-
-const MARKS_FIELDS = 'uid name branch meeting_attended weekly_reports_completed final_report_submitted '
-  + 'external_marks external_viva_marks internal_viva_marks';
 
 const COLUMNS = [
   ['meeting_attended', 'Meeting %'],
@@ -28,31 +18,35 @@ const COLUMNS = [
   ['internal_viva_marks', 'Internal viva %'],
 ];
 
-/** The allowed branch names, straight from the Internship schema (one source of truth). */
-const branchesOf = (Internship) => Internship.schema.path('branch').enumValues.filter(Boolean);
+const VALID_BRANCHES = ALLOWED_BRANCHES.filter(Boolean);
 
-/** Reads ?branch=, returning { branch } (undefined = all) or { error }. */
-const readBranch = (req, Internship) => {
+const readBranch = (req) => {
   const raw = String(req.query.branch ?? '').trim();
   if (!raw) return { branch: undefined };
-  return branchesOf(Internship).includes(raw) ? { branch: raw } : { error: `Unknown branch "${raw.slice(0, 40)}".` };
+  return VALID_BRANCHES.includes(raw) ? { branch: raw } : { error: `Unknown branch "${raw.slice(0, 40)}".` };
 };
 
 const buildResultRows = async (year, branch) => {
-  const db = getYearDb(year);
-  const Internship = getInternshipModel(db);
-  const [students, groups, evaluation, settings] = await Promise.all([
-    Internship.find(branch ? { branch } : {}).select(MARKS_FIELDS).lean(),
-    getGroupModel(db).find({}).select('name students').lean(),
-    getEvaluationSettingsModel(db).findOne({ key: 'default' }).select('weights totalWeeks').lean(),
-    getYearSettings(year),
-  ]);
+  const y = String(year);
+  const params = [y];
+  const branchClause = branch ? 'AND i.branch = $2' : '';
+  if (branch) params.push(branch);
 
-  // The group's member list is the source of truth for membership.
-  const groupOf = new Map();
-  for (const group of groups) {
-    for (const id of group.students || []) groupOf.set(String(id), group.name);
-  }
+  const [{ rows: students }, evaluation, settings] = await Promise.all([
+    query(
+      `SELECT i.id, i.uid, i.name, i.branch,
+              i.meeting_attended, i.weekly_reports_completed, i.final_report_submitted,
+              i.external_marks, i.external_viva_marks, i.internal_viva_marks,
+              eg.name AS group_name
+       FROM portal.internships i
+       LEFT JOIN portal.group_members gm ON gm.year = i.year AND gm.student_id = i.id
+       LEFT JOIN portal.evaluation_groups eg ON eg.year = gm.year AND eg.id = gm.group_id
+       WHERE i.year = $1 AND i.deleted_at IS NULL ${branchClause}`,
+      params,
+    ),
+    getEvaluationSettings(y),
+    getYearSettings(y),
+  ]);
 
   const rows = students.map((student) => {
     const { components, finalScore } = computeResults(student, evaluation || {});
@@ -60,7 +54,7 @@ const buildResultRows = async (year, branch) => {
       uid: student.uid,
       name: student.name || '',
       branch: student.branch || '',
-      group: groupOf.get(String(student._id)) || '',
+      group: student.group_name || '',
       percents: Object.fromEntries(components.map((c) => [c.key, c.percent])),
       finalScore,
     };
@@ -69,10 +63,9 @@ const buildResultRows = async (year, branch) => {
   return { rows, published: Boolean(settings.resultsPublishedAt), evaluation };
 };
 
-// GET /api/results?branch=COMPS — the sheet as JSON, for the office pages.
 router.get('/', async (req, res, next) => {
   try {
-    const { branch, error } = readBranch(req, getInternshipModel(getYearDb(req.year)));
+    const { branch, error } = readBranch(req);
     if (error) return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: error });
     const { rows, published, evaluation } = await buildResultRows(req.year, branch);
     return res.json({
@@ -99,17 +92,12 @@ const sheetRows = (rows) => rows.map((row, index) => ({
   'Final score': row.finalScore ?? 'Pending',
 }));
 
-/**
- * GET /api/results/export?branch=COMPS — Excel for the exam cell: one sheet per branch
- * plus "All", or a single branch. Marked "draft" in the file name until published.
- * (Typed string cells in .xlsx are never run as formulas, unlike CSV.)
- */
 router.get('/export', audit('results.export', (req, res) => ({
   branch: String(req.query.branch || 'all').slice(0, 40),
   rows: res.locals.exportRows ?? 0,
 })), async (req, res, next) => {
   try {
-    const { branch, error } = readBranch(req, getInternshipModel(getYearDb(req.year)));
+    const { branch, error } = readBranch(req);
     if (error) return res.status(400).json({ success: false, code: 'VALIDATION_FAILED', message: error });
     const { rows, published } = await buildResultRows(req.year, branch);
 

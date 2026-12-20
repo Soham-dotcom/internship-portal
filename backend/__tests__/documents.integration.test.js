@@ -1,31 +1,29 @@
 /**
  * Document checklist (roadmap 8.2 / ROLE_ACCESS_PLAN T8b): students submit links,
- * the office verifies or rejects them. Through the real route chain.
- *
- * Abuse cases first: unsafe links, unknown documents, verifying a link the office
- * never saw (the student replaced it meanwhile), other roles.
+ * the office verifies or rejects them. Through the real route chain on PostgreSQL.
  */
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  generateObjectId,
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  seedStudents,
+  query,
+  internshipsRepo,
+  settingsRepo,
+  auditRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb, getSharedDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getYearSettingsModel } = require('../models/YearSettings');
-const { getAuditLogModel } = require('../models/AuditLog');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -54,27 +52,18 @@ const IMPORTED = 'https://drive.google.com/file/d/imported/view';
 const OFFER = 'https://drive.google.com/file/d/offer-v2/view';
 const REPORT = 'https://drive.google.com/file/d/final-report/view';
 
-let mongo;
-let Internship;
-let YearSettings;
 let ashaId;
 const docsOf = async (id) => Object.fromEntries((await as(id).get('/api/me/documents')).body.data.documents.map((d) => [d.key, d]));
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  Internship = getInternshipModel(db);
-  YearSettings = getYearSettingsModel(db);
+  await setupTestDb();
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 beforeEach(async () => {
-  await Promise.all([Internship.deleteMany({}), YearSettings.deleteMany({})]);
-  await getAuditLogModel(getSharedDb()).deleteMany({});
-  const [asha] = await Internship.create([
+  await resetTestDb();
+  const [asha] = await seedStudents('2026', [
     { uid: '2022300001', name: 'Asha Patil', documentLink: IMPORTED },
     { uid: '2022300002', name: 'Rohan Shah' },
   ]);
@@ -103,7 +92,7 @@ describe('student: PUT /api/me/documents/:key', () => {
 
   it('a new offer letter also updates the record the office already uses', async () => {
     await as('asha').put('/api/me/documents/offerLetter', { link: OFFER });
-    expect((await Internship.findOne({ uid: '2022300001' }).lean()).documentLink).toBe(OFFER);
+    expect((await internshipsRepo.findInternshipByUid('2026', '2022300001')).documentLink).toBe(OFFER);
     expect((await docsOf('asha')).offerLetter).toMatchObject({ link: OFFER, status: 'submitted' });
   });
 
@@ -117,7 +106,7 @@ describe('student: PUT /api/me/documents/:key', () => {
   });
 
   it('is refused while the year is locked', async () => {
-    await YearSettings.create({ key: 'default', locked: true, lockedAt: new Date(), lockedBy: 'root' });
+    await settingsRepo.setYearLock('2026', { locked: true, lockedBy: 'root' });
     expect((await as('asha').put('/api/me/documents/finalReport', { link: REPORT })).status).toBe(423);
   });
 
@@ -168,19 +157,22 @@ describe('office: verify or reject', () => {
     await as('asha').put('/api/me/documents/finalReport', { link: REPORT });
     await as('staff1').post(`/api/documents/${ashaId}/finalReport/verify`, { link: REPORT });
     let entries = [];
-    for (let i = 0; i < 150 && entries.length < 2; i += 1) {
+    for (let i = 0; i < 100 && entries.length < 2; i += 1) {
       // eslint-disable-next-line no-await-in-loop
-      entries = await getAuditLogModel(getSharedDb())
-        .find({ action: { $in: ['me.document.submit', 'documents.verify'] } }).lean();
+      const { rows } = await query(
+        "SELECT * FROM portal.audit_logs WHERE action = ANY($1::text[])",
+        [['me.document.submit', 'documents.verify']],
+      );
+      entries = rows.map(auditRepo.hydrateAuditLog);
       // eslint-disable-next-line no-await-in-loop
-      if (entries.length < 2) await new Promise((r) => setTimeout(r, 30));
+      if (entries.length < 2) await new Promise((r) => setTimeout(r, 25));
     }
     expect(entries.map((e) => e.action).sort()).toEqual(['documents.verify', 'me.document.submit']);
     expect(entries.every((e) => e.details.uid === '2022300001' && e.details.document === 'finalReport')).toBe(true);
   });
 
   it('answers 404 for an unknown student or document, 400 for a malformed id', async () => {
-    expect((await as('staff1').post(`/api/documents/${new mongoose.Types.ObjectId()}/finalReport/verify`, { link: REPORT })).status).toBe(404);
+    expect((await as('staff1').post(`/api/documents/${generateObjectId()}/finalReport/verify`, { link: REPORT })).status).toBe(404);
     expect((await as('staff1').post(`/api/documents/${ashaId}/passport/verify`, { link: REPORT })).status).toBe(404);
     expect((await as('staff1').post('/api/documents/nope/finalReport/verify', { link: REPORT })).status).toBe(400);
   });

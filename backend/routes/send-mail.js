@@ -1,9 +1,6 @@
 const express = require('express');
-
-const { getSharedDb, getYearDb } = require('../db/connection');
-const { getGroupModel } = require('../models/Group');
-const { getMailDraftModel } = require('../models/MailDraft');
-const { getSenderEmailModel } = require('../models/SenderEmail');
+const { loadGroupsHydrated, markGroupMailSent } = require('../db/repositories/groupsRepo');
+const { getMailDraft, findSenderEmailById } = require('../db/repositories/settingsRepo');
 const { decryptString } = require('../utils/crypto');
 const { audit } = require('../middleware/audit');
 const { redact } = require('../utils/redact');
@@ -14,27 +11,23 @@ const router = express.Router();
 
 function normalizeMailError(error) {
   if (!error) return error;
-
-  // Nodemailer uses EAUTH for bad credentials.
   if (error.code === 'EAUTH') {
     const e = new Error(
-      'SMTP authentication failed. If you are using Gmail, you must use a Gmail App Password (not your normal password).'
+      'SMTP authentication failed. If you are using Gmail, you must use a Gmail App Password (not your normal password).',
     );
     e.statusCode = 400;
     e.original = { code: error.code, response: error.response };
     return e;
   }
-
   return error;
 }
 
-async function getGlobalDraft(MailDraft) {
-  const draft = await MailDraft.findOne({ key: 'global' }).select('subject body evaluationLink');
+async function getGlobalDraft(year) {
+  const draft = await getMailDraft(year, 'global');
   if (draft) return { subject: draft.subject, body: draft.body, evaluationLink: draft.evaluationLink || '' };
-
   return {
     subject: 'Student Group Details',
-    body: `Dear Mentor,\n\nPlease find attached the list of students assigned to your group.\n\nRegards,\nAdministrator`,
+    body: 'Dear Mentor,\n\nPlease find attached the list of students assigned to your group.\n\nRegards,\nAdministrator',
     evaluationLink: '',
   };
 }
@@ -47,17 +40,14 @@ function applyPlaceholders(text, ctx) {
     .replace(/\{\{\s*groupName\s*\}\}/gi, ctx.groupName || '');
 }
 
-async function resolveSenderAuth(SenderEmail, senderEmailId) {
-  // If no sender is selected, fall back to env-based SMTP.
+async function resolveSenderAuth(senderEmailId) {
   if (!senderEmailId) return null;
-
-  const sender = await SenderEmail.findById(senderEmailId).select('email passwordEncrypted');
+  const sender = await findSenderEmailById(senderEmailId);
   if (!sender) {
     const error = new Error('Sender email not found');
     error.statusCode = 404;
     throw error;
   }
-
   const decryptedPassword = decryptString(sender.passwordEncrypted);
   return {
     email: sender.email,
@@ -66,13 +56,22 @@ async function resolveSenderAuth(SenderEmail, senderEmailId) {
   };
 }
 
-async function sendGroupMail(models, { groupId, recipientType, senderEmailId, evaluationLink: overrideEvaluationLink }) {
-  const { Group, MailDraft, SenderEmail } = models;
-  const group = await Group.findById(groupId)
-    .populate('externalMentor', 'name email phone')
-    .populate('internalMentor', 'name email phone')
-    .populate('students', 'uid name branch companyName email phone');
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
 
+async function sendGroupMail(year, { groupId, recipientType, senderEmailId, evaluationLink: overrideEvaluationLink }) {
+  const groups = await loadGroupsHydrated(year, {
+    groupId,
+    populateStudents: true,
+    populateMentors: true,
+  });
+  const group = groups[0];
   if (!group) {
     const error = new Error('Group not found');
     error.statusCode = 404;
@@ -100,11 +99,9 @@ async function sendGroupMail(models, { groupId, recipientType, senderEmailId, ev
   }
 
   const excelBuffer = buildGroupExcelBuffer(group);
-
-  const senderAuth = await resolveSenderAuth(SenderEmail, senderEmailId);
+  const senderAuth = await resolveSenderAuth(senderEmailId);
   const transporter = createTransporter(senderAuth || undefined);
-
-  const draft = await getGlobalDraft(MailDraft);
+  const draft = await getGlobalDraft(year);
 
   const ctx = {
     mentorName: recipientName,
@@ -114,23 +111,9 @@ async function sendGroupMail(models, { groupId, recipientType, senderEmailId, ev
 
   const subject = applyPlaceholders(draft.subject, ctx);
   const bodyPlain = applyPlaceholders(draft.body, ctx);
-
-  // Determine evaluation link precedence: API-provided override > draft stored link
   const evaluationLink = overrideEvaluationLink || draft.evaluationLink || '';
-
-  // Simple HTML-safe escape for the body (treat draft.body as plain text)
-  function escapeHtml(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
-
   const bodyEscaped = escapeHtml(bodyPlain).replace(/\n/g, '<br>');
 
-  // Append clickable evaluation link if present
   let htmlBody = bodyEscaped;
   let textBody = bodyPlain;
   if (evaluationLink) {
@@ -141,7 +124,6 @@ async function sendGroupMail(models, { groupId, recipientType, senderEmailId, ev
 
   const fromEmail = senderAuth?.email || process.env.MAIL_FROM || process.env.SMTP_USER;
   const fileName = `${(group.name || 'Group').replace(/\s+/g, '_')}_students.xlsx`;
-
 
   await transporter.sendMail({
     from: fromEmail,
@@ -158,41 +140,26 @@ async function sendGroupMail(models, { groupId, recipientType, senderEmailId, ev
     ],
   });
 
-
-  group.mailSent = true;
-  group.mailSentAt = new Date();
-  await group.save();
+  const mailSentAt = await markGroupMailSent(year, group._id);
 
   return {
     recipientName,
     recipientEmail,
-    group,
+    group: { ...group, mailSent: true, mailSentAt },
     effectiveType,
   };
 }
 
-// POST /api/send-mail  (body: { groupId, recipientType, senderEmailId })
 router.post('/', audit('mail.send-group', (req) => ({
   groupId: req.body?.groupId,
   recipientType: req.body?.recipientType,
 })), async (req, res) => {
   try {
-    const { groupId, recipientType, senderEmailId, evaluationLink } = req.body;
-
-    const yearDb = getYearDb(req.year);
-    const models = {
-      Group: getGroupModel(yearDb),
-      MailDraft: getMailDraftModel(yearDb),
-      SenderEmail: getSenderEmailModel(getSharedDb()),
-    };
-
-
+    const { groupId, recipientType, senderEmailId, evaluationLink } = req.body || {};
     if (!groupId) {
       return res.status(400).json({ success: false, message: 'groupId is required' });
     }
-
-    const result = await sendGroupMail(models, { groupId, recipientType, senderEmailId, evaluationLink });
-
+    const result = await sendGroupMail(req.year, { groupId, recipientType, senderEmailId, evaluationLink });
     return res.json({
       success: true,
       message: `Mail sent to ${result.recipientName} <${result.recipientEmail}>`,
@@ -215,22 +182,13 @@ router.post('/', audit('mail.send-group', (req) => ({
   }
 });
 
-// POST /api/send-mail/:groupId (backwards compatible; accepts optional body)
-router.post('/:groupId', audit('mail.send-group', (req) => ({ groupId: req.params.groupId, recipientType: req.body?.recipientType })), async (req, res) => {
+router.post('/:groupId', audit('mail.send-group', (req) => ({
+  groupId: req.params.groupId, recipientType: req.body?.recipientType,
+})), async (req, res) => {
   try {
     const { groupId } = req.params;
     const { recipientType, senderEmailId, evaluationLink } = req.body || {};
-
-    const yearDb = getYearDb(req.year);
-    const models = {
-      Group: getGroupModel(yearDb),
-      MailDraft: getMailDraftModel(yearDb),
-      SenderEmail: getSenderEmailModel(getSharedDb()),
-    };
-
-
-    const result = await sendGroupMail(models, { groupId, recipientType, senderEmailId, evaluationLink });
-
+    const result = await sendGroupMail(req.year, { groupId, recipientType, senderEmailId, evaluationLink });
     return res.json({
       success: true,
       message: `Mail sent to ${result.recipientName} <${result.recipientEmail}>`,

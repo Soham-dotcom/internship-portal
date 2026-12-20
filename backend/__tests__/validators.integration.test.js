@@ -1,82 +1,67 @@
-/**
- * MongoDB-enforced rules for student records. Writes go through the raw driver
- * on purpose: these rules exist to stop writes that bypass the app.
- */
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
-
-process.env.YEAR_DB_PREFIX = 'test-year-';
-
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { countViolations, applyValidator } = require('../db/validators');
-
-jest.setTimeout(120000);
-
-let mongo;
-let raw;
+const {
+  generateObjectId,
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  ensureAcademicYear,
+  query,
+  internshipsRepo,
+} = require('../testHelpers/postgresTestDb');
+const { verifyDatabaseConstraints } = require('../db/validators');
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  raw = mongoose.connection.useDb('test-year-2026').db;
+  await setupTestDb();
 });
 
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 
 beforeEach(async () => {
-  await raw.dropDatabase();
-  await raw.createCollection('internships');
+  await resetTestDb();
+  await ensureAcademicYear('2026');
 });
 
-describe('before the rules are applied', () => {
-  it('counts existing documents that would break them, without changing anything', async () => {
-    await raw.collection('internships').insertMany([
-      { uid: 'A1', external_marks: 80 },
-      { uid: 'B2', external_marks: 500 }, // out of range
-      { name: 'no uid at all' },           // missing uid
-    ]);
-    expect(await countViolations(raw, 'internships')).toBe(2);
-    expect(await raw.collection('internships').countDocuments()).toBe(3);
-  });
-});
-
-describe('once applied', () => {
-  beforeEach(async () => {
-    await applyValidator(raw, 'internships');
+describe('PostgreSQL database-level constraints & RLS', () => {
+  it('verifies all required CHECK, UNIQUE, PRIMARY KEY constraints and RLS on portal.internships', async () => {
+    const report = await verifyDatabaseConstraints();
+    expect(report).toMatchObject({
+      valid: true,
+      missingConstraints: [],
+      rlsEnabled: true,
+    });
   });
 
   it.each([
-    ['a missing UID', { name: 'Ghost' }],
-    ['an out-of-range mark', { uid: 'X1', external_viva_marks: 41 }],
-    ['a negative mark', { uid: 'X2', internal_viva_marks: -1 }],
-    ['a mark stored as text', { uid: 'X3', external_marks: '90' }],
-    ['a branch not in the list', { uid: 'X4', branch: 'Comps' }],
-    ['a date stored as text', { uid: 'X5', startDate: '2026-01-05' }],
-  ])('rejects %s, even from a raw script', async (label, doc) => {
-    await expect(raw.collection('internships').insertOne(doc)).rejects.toThrow(/validation/i);
+    ['a malformed non-24-hex id', "INSERT INTO portal.internships (year, id, uid) VALUES ('2026', 'not-hex', 'U1')"],
+    ['a missing NULL UID', `INSERT INTO portal.internships (year, id, uid) VALUES ('2026', '${'a'.repeat(24)}', NULL)`],
+    ['an out-of-range viva mark (>40)', `INSERT INTO portal.internships (year, id, uid, external_viva_marks) VALUES ('2026', '${'b'.repeat(24)}', 'X1', 41)`],
+    ['a negative viva mark', `INSERT INTO portal.internships (year, id, uid, internal_viva_marks) VALUES ('2026', '${'c'.repeat(24)}', 'X2', -1)`],
+    ['an out-of-range external mark (>100)', `INSERT INTO portal.internships (year, id, uid, external_marks) VALUES ('2026', '${'d'.repeat(24)}', 'X3', 105)`],
+    ['a branch not in the allowed enum', `INSERT INTO portal.internships (year, id, uid, branch) VALUES ('2026', '${'e'.repeat(24)}', 'X4', 'Comps')`],
+    ['an invalid date string', `INSERT INTO portal.internships (year, id, uid, start_date) VALUES ('2026', '${'f'.repeat(24)}', 'X5', 'not-a-date')`],
+  ])('rejects %s, even from raw SQL bypassing the app', async (_label, sql) => {
+    await expect(query(sql)).rejects.toThrow();
   });
 
-  it('accepts everything the app itself writes: model saves, marks, soft delete, nulls', async () => {
-    const Internship = getInternshipModel(getYearDb('2026'));
-    const student = await Internship.create({ uid: 'OK1', name: 'Valid', branch: 'CSE - AIML', startDate: new Date() });
-    await Internship.updateOne({ _id: student._id }, { $set: { external_marks: 87.5, internal_viva_marks: 40 } });
-    await Internship.updateOne({ _id: student._id }, { $set: { deletedAt: new Date(), deletedBy: 'tester' } });
-    await raw.collection('internships').updateOne({ _id: student._id }, { $set: { deletedAt: null, deletedBy: null } });
-    await raw.collection('internships').insertOne({ uid: 'OK2', branch: '', startDate: null, extraField: 'allowed' });
-    // A mark that has not been entered yet is stored as null in production.
-    await raw.collection('internships').updateOne({ uid: 'OK2' }, { $set: { external_viva_marks: null } });
-    expect(await raw.collection('internships').countDocuments()).toBe(2);
-  });
+  it('accepts everything the app writes: creates, marks, soft delete, restore, and NULL pending marks', async () => {
+    const student = await internshipsRepo.createInternship('2026', {
+      uid: 'OK1',
+      name: 'Valid',
+      branch: 'CSE - AIML',
+      startDate: new Date(),
+    });
+    expect(student.external_marks).toBeNull();
+    await internshipsRepo.updateStudentMarksById('2026', student._id, { external_marks: 87.5, internal_viva_marks: 40 }, ['external_marks', 'internal_viva_marks']);
+    await internshipsRepo.softDeleteInternship('2026', student._id, 'tester');
+    await internshipsRepo.restoreInternship('2026', student._id);
 
-  it('does not block updates to legacy documents that already broke a rule (moderate level)', async () => {
-    await raw.command({ collMod: 'internships', validationLevel: 'off' });
-    await raw.collection('internships').insertOne({ uid: 'OLD', external_marks: 500 });
-    await applyValidator(raw, 'internships');
-    await expect(raw.collection('internships').updateOne({ uid: 'OLD' }, { $set: { name: 'still editable' } }))
-      .resolves.toMatchObject({ modifiedCount: 1 });
+    await query(
+      'INSERT INTO portal.internships (year, id, uid, branch, start_date, external_viva_marks) VALUES ($1, $2, $3, $4, $5, $6)',
+      ['2026', generateObjectId(), 'OK2', '', null, null],
+    );
+
+    const list = await internshipsRepo.listInternships('2026');
+    expect(list).toHaveLength(2);
   });
 });

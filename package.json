@@ -1,25 +1,30 @@
 {
   "name": "spit-internship-portal",
-  "version": "1.0.0",
-  "description": "SPIT Internship Management & Analytics Portal",
-  "main": "server.js",
+  "version": "2.0.0",
+  "description": "SPIT Internship Management & Analytics Portal (PostgreSQL)",
+  "main": "backend/server.js",
   "scripts": {
     "dev": "concurrently \"npm run server\" \"npm run client\"",
     "server": "nodemon backend/server.js",
     "client": "cd frontend && npm start",
     "start": "node backend/server.js",
     "install-all": "npm install && cd frontend && npm install",
-    "test": "jest",
-    "test:watch": "jest --watch",
+    "test": "jest --runInBand",
+    "test:watch": "jest --watch --runInBand",
+    "db:migrate": "node backend/db/migrate.js",
+    "export-mongo-snapshot": "node backend/scripts/export-mongo-snapshot.js",
+    "import-mongo-backup": "node backend/scripts/import-mongo-backup.js",
     "seed-user": "node backend/scripts/seed-user.js",
     "set-password": "node backend/scripts/set-password.js",
     "manage-users": "node backend/scripts/manage-users.js",
+    "init-year": "node backend/scripts/init-year.js",
     "backup": "node backend/scripts/backup.js",
     "restore": "node backend/scripts/restore.js",
     "schema-validation": "node backend/scripts/schema-validation.js"
   },
   "jest": {
     "testEnvironment": "node",
+    "maxWorkers": 1,
     "testMatch": [
       "<rootDir>/backend/**/__tests__/**/*.test.js"
     ]
@@ -35,15 +40,14 @@
     "express-rate-limit": "^7.5.1",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^7.5.0",
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^10.3.0",
+    "pg": "https://registry.npmjs.org/pg/-/pg-8.23.1.tgz",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "concurrently": "^8.2.1",
     "jest": "^29.7.0",
-    "mongodb-memory-server": "^10.4.3",
     "nodemon": "^3.0.1",
     "supertest": "^7.2.2"
   },

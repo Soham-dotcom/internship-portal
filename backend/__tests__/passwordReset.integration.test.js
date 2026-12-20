@@ -1,33 +1,26 @@
-/**
- * Forgot / reset password through the real auth routes (ROLE_ACCESS_PLAN R6).
- * Mail is replaced by a mock; everything else is real (in-memory MongoDB).
- *
- * Abuse cases first: account enumeration, token reuse, expiry, weak passwords,
- * disabled accounts, old sessions surviving a reset.
- */
 const express = require('express');
 const request = require('supertest');
-const { tokenOf } = require('../testHelpers/sessionToken');
 const bcrypt = require('bcryptjs');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const { tokenOf } = require('../testHelpers/sessionToken');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  query,
+  waitForAudit,
+  usersRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
 process.env.FRONTEND_URL = 'https://portal.example.com';
 
 jest.mock('../utils/mailer', () => ({ sendSystemMail: jest.fn().mockResolvedValue({}) }));
 const { sendSystemMail } = require('../utils/mailer');
 
-const { getSharedDb } = require('../db/connection');
-const { getUserModel } = require('../models/User');
-const { getAuditLogModel } = require('../models/AuditLog');
 const { hashResetToken } = require('../utils/passwordReset');
 const { authRequired } = require('../middleware/auth');
 const authRoutes = require('../routes/auth');
-
-jest.setTimeout(120000);
 
 const OLD = 'the old long passphrase';
 const NEW = 'a fresh long passphrase';
@@ -43,23 +36,13 @@ const forgot = (username) => request(app).post('/api/auth/forgot-password').send
 const reset = (token, newPassword = NEW) => request(app).post('/api/auth/reset-password').send({ token, newPassword });
 const login = (username, password) => request(app).post('/api/auth/login').send({ username, password });
 
-let mongo;
-let User;
-
-/** The background job writes one audit entry per request, whatever the outcome. */
 const outcomeFor = async (username) => {
-  for (let i = 0; i < 100; i += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    const entry = await getAuditLogModel(getSharedDb())
-      .findOne({ action: 'auth.password-reset-email', 'details.username': username }).sort({ _id: -1 }).lean();
-    if (entry) return entry.details.outcome;
-    // eslint-disable-next-line no-await-in-loop
-    await new Promise((r) => setTimeout(r, 30));
-  }
-  throw new Error(`no outcome recorded for ${username}`);
+  const entry = await waitForAudit('auth.password-reset-email', (e) => e.details?.username === username, 100);
+  if (!entry) throw new Error(`no outcome recorded for ${username}`);
+  return entry.details.outcome;
 };
-/** A student with an email, unique to one test: the per-account limit is 3 an hour. */
-const makeUser = async (username) => User.create({
+
+const makeUser = async (username) => usersRepo.createUser({
   username, passwordHash: await bcrypt.hash(OLD, 4), role: 'student', email: `${username}@mail.com`, allowedYears: ['2026'],
 });
 const tokenFromMail = () => {
@@ -68,25 +51,20 @@ const tokenFromMail = () => {
 };
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  User = getUserModel(getSharedDb());
+  await setupTestDb();
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 beforeEach(async () => {
   sendSystemMail.mockClear();
-  await User.deleteMany({});
-  await getAuditLogModel(getSharedDb()).deleteMany({});
+  await resetTestDb();
   const hash = await bcrypt.hash(OLD, 4);
-  await User.create([
-    { username: 'asha', passwordHash: hash, role: 'student', email: 'asha@mail.com', allowedYears: ['2026'], mustChangePassword: true },
-    { username: 'noemail', passwordHash: hash, role: 'student', allowedYears: ['2026'] },
-    { username: 'gone', passwordHash: hash, role: 'staff', email: 'gone@mail.com', status: 'disabled' },
-    { username: 'locked', passwordHash: hash, role: 'staff', email: 'locked@mail.com', lockUntil: new Date(Date.now() + 600000) },
-  ]);
+  await usersRepo.createUser({ username: 'asha', passwordHash: hash, role: 'student', email: 'asha@mail.com', allowedYears: ['2026'], mustChangePassword: true });
+  await usersRepo.createUser({ username: 'noemail', passwordHash: hash, role: 'student', allowedYears: ['2026'] });
+  await usersRepo.createUser({ username: 'gone', passwordHash: hash, role: 'staff', email: 'gone@mail.com', status: 'disabled' });
+  const locked = await usersRepo.createUser({ username: 'locked', passwordHash: hash, role: 'staff', email: 'locked@mail.com' });
+  await usersRepo.updateUserAccount(locked._id, { lockUntil: new Date(Date.now() + 600000) });
 });
 
 describe('POST /api/auth/forgot-password', () => {
@@ -106,7 +84,7 @@ describe('POST /api/auth/forgot-password', () => {
     expect(sendSystemMail.mock.calls[0][0].to).toBe('asha@mail.com');
 
     const token = tokenFromMail();
-    const stored = (await User.findOne({ username: 'asha' }).lean()).passwordReset;
+    const stored = (await usersRepo.findUserByUsername('asha')).passwordReset;
     expect(stored.tokenHash).toBe(hashResetToken(token));
     expect(JSON.stringify(stored)).not.toContain(token);
     const minutes = (new Date(stored.expiresAt) - Date.now()) / 60000;
@@ -127,7 +105,7 @@ describe('POST /api/auth/forgot-password', () => {
     await forgot('twice');
     await outcomeFor('twice');
     const first = tokenFromMail();
-    await getAuditLogModel(getSharedDb()).deleteMany({});
+    await query('DELETE FROM portal.audit_logs');
     await forgot('twice');
     await outcomeFor('twice');
     expect((await reset(first)).status).toBe(400);
@@ -164,7 +142,7 @@ describe('POST /api/auth/reset-password', () => {
     const signedIn = await login('asha', NEW);
     expect(signedIn.status).toBe(200);
     expect(signedIn.body.data.mustChangePassword).toBe(false);
-    expect((await User.findOne({ username: 'asha' }).lean()).passwordReset).toBeUndefined();
+    expect((await usersRepo.findUserByUsername('asha')).passwordReset).toBeUndefined();
   });
 
   it('works once only', async () => {
@@ -177,9 +155,12 @@ describe('POST /api/auth/reset-password', () => {
   });
 
   it('refuses an expired link', async () => {
-    await makeUser('late');
+    const u = await makeUser('late');
     const token = await linkFor('late');
-    await User.updateOne({ username: 'late' }, { 'passwordReset.expiresAt': new Date(Date.now() - 1000) });
+    const current = await usersRepo.findUserByUsername('late');
+    await usersRepo.updateUserAccount(u._id, {
+      passwordReset: { tokenHash: current.passwordReset.tokenHash, expiresAt: new Date(Date.now() - 1000) },
+    });
     expect((await reset(token)).status).toBe(400);
   });
 

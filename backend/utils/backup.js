@@ -1,151 +1,212 @@
 /**
- * Whole-database backup and restore for the portal.
- *
- * Atlas's free tier (M0) has no automated backups, so this is the safety net.
- * A backup is one gzipped Extended-JSON file holding every collection (documents
- * and index definitions) of every portal database. Extended JSON keeps BSON types
- * exact: ObjectIds stay ObjectIds and Dates stay Dates after a restore.
- *
- * With a passphrase the file is encrypted with AES-256-GCM, so a leaked backup
- * file reveals nothing about students.
- *
- * Everything is held in memory. That is fine for this portal (a few MB per year);
- * past roughly 200 MB, switch to mongodump/mongorestore.
+ * Encrypted Whole-Database Backup and Restore for PostgreSQL (`portal.*`),
+ * plus backward-compatible decryption (`readBackupPayload`) for legacy v1 MongoDB backups.
  */
 const crypto = require('crypto');
 const zlib = require('zlib');
-const { EJSON } = require('mongoose').mongo.BSON;
+const { query, withTransaction, clearAllCaches } = require('../db/connection');
 
-const FORMAT_VERSION = 1;
+const LEGACY_MONGO_VERSION = 1;
+const POSTGRES_FORMAT_VERSION = 2;
 const MAGIC_ENCRYPTED = Buffer.from('SPITBAK1');
 
-/** Database names this deployment uses: the shared DB plus one per academic year. */
-const listPortalDatabases = async (client, { sharedDb, yearPrefix, years }) => {
-  const configured = [sharedDb, ...years.map((year) => `${yearPrefix}${year}`)];
-  try {
-    // Also pick up years that exist in Atlas but were removed from ACADEMIC_YEARS.
-    const { databases } = await client.db().admin().listDatabases({ nameOnly: true });
-    const found = databases.map((d) => d.name).filter((name) => name === sharedDb || name.startsWith(yearPrefix));
-    return [...new Set([...configured, ...found])].sort();
-  } catch (error) {
-    // The database user may not be allowed to list databases; fall back to config.
-    return configured.sort();
-  }
-};
-
-const createBackup = async (client, dbNames) => {
-  const databases = {};
-  const counts = {};
-
-  for (const dbName of dbNames) {
-    const db = client.db(dbName);
-    const collections = await db.listCollections({ type: 'collection' }, { nameOnly: true }).toArray();
-    databases[dbName] = {};
-
-    for (const { name } of collections) {
-      if (name.startsWith('system.')) continue;
-      const collection = db.collection(name);
-      const [documents, indexes] = await Promise.all([collection.find({}).toArray(), collection.indexes()]);
-      databases[dbName][name] = { documents, indexes };
-      counts[`${dbName}.${name}`] = documents.length;
-    }
-  }
-
-  return {
-    meta: { formatVersion: FORMAT_VERSION, createdAt: new Date().toISOString(), counts },
-    databases,
-  };
-};
+// Dependency-ordered table list: parents before children for insert, reverse for delete.
+const PORTAL_TABLES = [
+  'academic_years',
+  'users',
+  'user_years',
+  'sender_emails',
+  'audit_logs',
+  'internships',
+  'weekly_reports',
+  'internship_documents',
+  'examiners',
+  'evaluation_groups',
+  'group_examiners',
+  'group_members',
+  'marks_submissions',
+  'change_requests',
+  'import_batches',
+  'import_changes',
+  'notices',
+  'reminder_batches',
+  'year_settings',
+  'evaluation_settings',
+  'mail_drafts',
+  'legacy_unmodeled_documents',
+];
 
 const deriveKey = (passphrase, salt) => crypto.scryptSync(String(passphrase), salt, 32);
 
-/** Backup object → bytes. Gzipped, then encrypted when a passphrase is given. */
-const serializeBackup = (backup, passphrase) => {
-  // Data keeps exact BSON types (canonical EJSON); metadata stays plain JSON.
-  const payload = JSON.stringify({ meta: backup.meta, databases: EJSON.serialize(backup.databases, { relaxed: false }) });
-  const gz = zlib.gzipSync(Buffer.from(payload, 'utf8'));
+const encryptBuffer = (gz, passphrase) => {
   if (!passphrase) return gz;
-
   const salt = crypto.randomBytes(16);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', deriveKey(passphrase, salt), iv);
   const body = Buffer.concat([cipher.update(gz), cipher.final()]);
-  // Layout: MAGIC | salt(16) | iv(12) | authTag(16) | ciphertext
   return Buffer.concat([MAGIC_ENCRYPTED, salt, iv, cipher.getAuthTag(), body]);
 };
 
-/** Bytes → backup object. Throws on a wrong passphrase or a tampered file. */
-const deserializeBackup = (buffer, passphrase) => {
-  let gz = buffer;
-
-  if (buffer.subarray(0, MAGIC_ENCRYPTED.length).equals(MAGIC_ENCRYPTED)) {
-    if (!passphrase) throw new Error('This backup is encrypted. Set BACKUP_PASSPHRASE.');
-    let offset = MAGIC_ENCRYPTED.length;
-    const salt = buffer.subarray(offset, offset += 16);
-    const iv = buffer.subarray(offset, offset += 12);
-    const tag = buffer.subarray(offset, offset += 16);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(passphrase, salt), iv);
-    decipher.setAuthTag(tag);
-    try {
-      gz = Buffer.concat([decipher.update(buffer.subarray(offset)), decipher.final()]);
-    } catch (error) {
-      throw new Error('Could not decrypt the backup: wrong passphrase or the file is damaged.');
-    }
+const decryptBuffer = (buffer, passphrase) => {
+  if (!buffer.subarray(0, MAGIC_ENCRYPTED.length).equals(MAGIC_ENCRYPTED)) {
+    return buffer;
   }
-
-  const raw = JSON.parse(zlib.gunzipSync(gz).toString('utf8'));
-  if (raw?.meta?.formatVersion !== FORMAT_VERSION) {
-    throw new Error('Unrecognised backup format.');
+  if (!passphrase) throw new Error('This backup is encrypted. Set BACKUP_PASSPHRASE.');
+  let offset = MAGIC_ENCRYPTED.length;
+  const salt = buffer.subarray(offset, offset += 16);
+  const iv = buffer.subarray(offset, offset += 12);
+  const tag = buffer.subarray(offset, offset += 16);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey(passphrase, salt), iv);
+  decipher.setAuthTag(tag);
+  try {
+    return Buffer.concat([decipher.update(buffer.subarray(offset)), decipher.final()]);
+  } catch {
+    throw new Error('Could not decrypt the backup: wrong passphrase or the file is damaged.');
   }
-  return { meta: raw.meta, databases: EJSON.deserialize(raw.databases, { relaxed: false }) };
 };
 
 /**
- * Restores a backup.
- *
- *   suffix  write into "<db><suffix>" instead of the original name, e.g. to inspect
- *           a backup next to live data without touching it.
- *   drop    replace collections that already contain data. Without it, the restore
- *           checks EVERY target first and aborts before writing anything if any
- *           target collection is non-empty, so it can never half-merge into live data.
+ * Reads either a legacy v1 MongoDB backup (used by `import-mongo-backup.js`)
+ * or a v2 PostgreSQL backup. Throws on unrecognized format or tampered ciphertext.
  */
-const restoreBackup = async (client, backup, { suffix = '', drop = false } = {}) => {
-  const plan = [];
-  for (const [dbName, collections] of Object.entries(backup.databases)) {
-    for (const [name, content] of Object.entries(collections)) {
-      plan.push({ dbName: `${dbName}${suffix}`, name, ...content });
+const readBackupPayload = (buffer, passphrase) => {
+  const gz = decryptBuffer(buffer, passphrase);
+  const raw = JSON.parse(zlib.gunzipSync(gz).toString('utf8'));
+  if (![LEGACY_MONGO_VERSION, POSTGRES_FORMAT_VERSION].includes(raw?.meta?.formatVersion)) {
+    throw new Error('Unrecognised backup format.');
+  }
+  return raw;
+};
+
+/**
+ * Dumps all `portal.*` tables inside a REPEATABLE READ read-only transaction
+ * so cross-table foreign keys are 100% consistent in the snapshot.
+ */
+const createBackup = async (client = null) => {
+  const tables = {};
+  const counts = {};
+
+  const dumpAll = async (tx) => {
+    for (const table of PORTAL_TABLES) {
+      // eslint-disable-next-line no-await-in-loop
+      const { rows } = await query(`SELECT * FROM portal.${table}`, [], tx);
+      tables[table] = rows;
+      counts[`portal.${table}`] = rows.length;
     }
+  };
+
+  if (client) {
+    await dumpAll(client);
+  } else {
+    await withTransaction(async (tx) => {
+      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await dumpAll(tx);
+    });
   }
 
-  if (!drop) {
-    for (const { dbName, name } of plan) {
-      const existing = await client.db(dbName).collection(name).estimatedDocumentCount();
-      if (existing > 0) {
-        throw new Error(`Refusing to restore: ${dbName}.${name} is not empty (${existing} documents). Use a suffix, or drop.`);
-      }
-    }
+  return {
+    meta: {
+      formatVersion: POSTGRES_FORMAT_VERSION,
+      engine: 'postgresql',
+      createdAt: new Date().toISOString(),
+      counts,
+    },
+    tables,
+  };
+};
+
+const serializeBackup = (backup, passphrase) => {
+  const payload = JSON.stringify(backup);
+  const gz = zlib.gzipSync(Buffer.from(payload, 'utf8'));
+  return encryptBuffer(gz, passphrase);
+};
+
+const deserializeBackup = (buffer, passphrase) => {
+  const raw = readBackupPayload(buffer, passphrase);
+  if (raw?.meta?.formatVersion !== POSTGRES_FORMAT_VERSION || !raw.tables) {
+    throw new Error('This file is a legacy v1 MongoDB backup; use import-mongo-backup.js to import it into PostgreSQL.');
   }
+  return raw;
+};
+
+/**
+ * Restores a v2 PostgreSQL backup into `portal.*` inside a single ACID transaction.
+ * Refuses to write if any table is non-empty unless `drop: true` is passed.
+ */
+const restoreBackup = async (backup, { drop = false, client = null } = {}) => {
+  if (!backup?.tables) throw new Error('Invalid PostgreSQL backup object.');
 
   const restored = {};
-  for (const { dbName, name, documents, indexes } of plan) {
-    const collection = client.db(dbName).collection(name);
-    if (drop) await collection.deleteMany({});
-
-    // Recreate indexes first so unique constraints are enforced on the restored data.
-    for (const { key, name: indexName, v, ns, ...options } of indexes || []) {
-      if (indexName === '_id_') continue;
-      await collection.createIndex(key, { name: indexName, ...options });
+  await withTransaction(async (tx) => {
+    if (!drop) {
+      for (const table of PORTAL_TABLES) {
+        // eslint-disable-next-line no-await-in-loop
+        const { rows } = await tx.query(`SELECT count(*)::int AS cnt FROM portal.${table}`);
+        if (rows[0].cnt > 0) {
+          throw new Error(`Refusing to restore: portal.${table} is not empty (${rows[0].cnt} rows). Use --drop to replace.`);
+        }
+      }
+    } else {
+      await tx.query(`
+        TRUNCATE TABLE
+          portal.audit_logs,
+          portal.sender_emails,
+          portal.user_years,
+          portal.users,
+          portal.academic_years,
+          portal.legacy_unmodeled_documents
+        RESTART IDENTITY CASCADE
+      `);
     }
 
-    if (documents.length > 0) await collection.insertMany(documents, { ordered: true });
-    restored[`${dbName}.${name}`] = documents.length;
-  }
+    // Fetch column data types so JSONB vs array columns serialize accurately
+    const { rows: colMeta } = await tx.query(`
+      SELECT table_name, column_name, data_type
+      FROM information_schema.columns
+      WHERE table_schema = 'portal'
+    `);
+    const typeMap = new Map(colMeta.map((c) => [`${c.table_name}.${c.column_name}`, c.data_type]));
 
+    for (const table of PORTAL_TABLES) {
+      const rows = backup.tables[table] || [];
+      restored[`portal.${table}`] = rows.length;
+      if (!rows.length) continue;
+
+      const cols = Object.keys(rows[0]);
+      const quotedCols = cols.map((c) => `"${c.replace(/"/g, '""')}"`).join(', ');
+
+      for (const row of rows) {
+        const vals = cols.map((c) => {
+          const val = row[c];
+          if (val === null || val === undefined) return null;
+          const dt = typeMap.get(`${table}.${c}`);
+          if (dt === 'jsonb' || dt === 'json') {
+            return typeof val === 'string' ? val : JSON.stringify(val);
+          }
+          return val;
+        });
+        const placeholders = cols.map((c, idx) => {
+          const dt = typeMap.get(`${table}.${c}`);
+          return (dt === 'jsonb') ? `$${idx + 1}::jsonb` : `$${idx + 1}`;
+        }).join(', ');
+
+        // eslint-disable-next-line no-await-in-loop
+        await tx.query(
+          `INSERT INTO portal.${table} (${quotedCols}) VALUES (${placeholders})`,
+          vals,
+        );
+      }
+    }
+  }, { client });
+
+  clearAllCaches();
   return restored;
 };
 
 module.exports = {
-  listPortalDatabases,
+  PORTAL_TABLES,
+  POSTGRES_FORMAT_VERSION,
+  readBackupPayload,
   createBackup,
   serializeBackup,
   deserializeBackup,

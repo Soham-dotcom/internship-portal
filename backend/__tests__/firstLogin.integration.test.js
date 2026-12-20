@@ -1,31 +1,22 @@
-/**
- * First sign-in with a temporary password (ROLE_ACCESS_PLAN R5), through the real
- * login route, the real per-request account check and the real route chain.
- *
- * Until the temporary password is changed, the token opens GET /api/me and nothing
- * else (change-password and logout live under /api/auth and keep working).
- */
 const express = require('express');
 const request = require('supertest');
-const { tokenOf } = require('../testHelpers/sessionToken');
 const bcrypt = require('bcryptjs');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const { tokenOf } = require('../testHelpers/sessionToken');
+const {
+  setupTestDb,
+  resetTestDb,
+  teardownTestDb,
+  usersRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
-const { getSharedDb } = require('../db/connection');
-const { getUserModel } = require('../models/User');
 const { authRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
 const authRoutes = require('../routes/auth');
-
-jest.setTimeout(120000);
 
 const TEMP = 'Kq7mXp3rTn9wHb2z';
 const PASS = 'correct horse battery staple';
@@ -53,32 +44,25 @@ const withToken = (token) => {
   };
 };
 
-let mongo;
-let User;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  User = getUserModel(getSharedDb());
+  await setupTestDb();
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
 beforeEach(async () => {
-  await User.deleteMany({});
+  await resetTestDb();
   const [temp, pass] = await Promise.all([bcrypt.hash(TEMP, 4), bcrypt.hash(PASS, 4)]);
-  await User.create([
-    {
-      username: '2022300001', passwordHash: temp, role: 'student', link: { uid: '2022300001' },
-      allowedYears: ['2026'], mustChangePassword: true,
-    },
-    {
-      username: 'lead@company.com', passwordHash: pass, role: 'external_evaluator',
-      link: { email: 'lead@company.com' }, allowedYears: ['2025', '2026'],
-    },
-    { username: 'alice', passwordHash: pass, role: 'admin' },
-    { username: 'helper', passwordHash: pass, role: 'staff' },
-  ]);
+  await usersRepo.createUser({
+    username: '2022300001', passwordHash: temp, role: 'student', link: { uid: '2022300001' },
+    allowedYears: ['2026'], mustChangePassword: true,
+  });
+  await usersRepo.createUser({
+    username: 'lead@company.com', passwordHash: pass, role: 'external_evaluator',
+    link: { email: 'lead@company.com' }, allowedYears: ['2025', '2026'],
+  });
+  await usersRepo.createUser({ username: 'alice', passwordHash: pass, role: 'admin' });
+  await usersRepo.createUser({ username: 'helper', passwordHash: pass, role: 'staff' });
 });
 
 describe('sign-in tells the client a change is required', () => {
@@ -126,7 +110,7 @@ describe('until the temporary password is changed', () => {
 describe('an admin password reset also forces a change', () => {
   it('the reset password works once, then must be replaced', async () => {
     const admin = tokenOf(await login('alice', PASS));
-    const helper = await User.findOne({ username: 'helper' }).lean();
+    const helper = await usersRepo.findUserByUsername('helper');
     const reset = await withToken(admin).post(`/api/users/${helper._id}/reset-password`, { newPassword: 'office handed this out' });
     expect(reset.status).toBe(200);
 

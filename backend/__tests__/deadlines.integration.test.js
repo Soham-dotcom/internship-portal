@@ -6,26 +6,24 @@
 const express = require('express');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  setupTestDb,
+  teardownTestDb,
+  clearAllCaches,
+  seedStudents,
+  seedExaminers,
+  seedGroups,
+  query,
+  settingsRepo,
+} = require('../testHelpers/postgresTestDb');
 
 process.env.JWT_SECRET = 'test-secret-do-not-use-in-production';
 process.env.ACADEMIC_YEARS = '2025,2026';
-process.env.SHARED_DB_NAME = 'test-common';
-process.env.YEAR_DB_PREFIX = 'test-year-';
 process.env.MAIL_CREDENTIALS_SECRET = process.env.MAIL_CREDENTIALS_SECRET || 'test-mail-secret';
 
 const { createAuthRequired } = require('../middleware/auth');
 const { mountProtectedApi } = require('../routes');
 const { errorHandler } = require('../middleware/errorHandler');
-const { getYearDb } = require('../db/connection');
-const { getInternshipModel } = require('../models/Internship');
-const { getGroupModel } = require('../models/Group');
-const { getMentorModel } = require('../models/Mentor');
-const { getEvaluationSettingsModel } = require('../models/EvaluationSettings');
-const { getYearSettingsModel } = require('../models/YearSettings');
-
-jest.setTimeout(120000);
 
 const base = { status: 'active', allowedYears: [], tokenVersion: 0 };
 const USERS = {
@@ -44,31 +42,38 @@ const as = (id) => {
   const h = { Authorization: `Bearer ${jwt.sign({ sub: id, year: '2026', tv: 0 }, process.env.JWT_SECRET)}` };
   return {
     get: (u) => request(app).get(u).set(h),
-    put: (u, body) => request(app).put(u).set(h).send(body),
+    put: (u, body) => request(app).put(u).set(body ? h : h).send(body),
   };
 };
 const setDeadlines = (deadlines) => as('staff1').put('/api/year-settings/deadlines', { deadlines });
 const step = (res, key) => res.body.data.steps.find((s) => s.key === key);
 
-let mongo;
-let YearSettings;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  const db = getYearDb('2026');
-  YearSettings = getYearSettingsModel(db);
-  await getEvaluationSettingsModel(db).create({ key: 'default', totalWeeks: 4 });
-  const [asha] = await getInternshipModel(db).create([{
+  await setupTestDb();
+  await settingsRepo.upsertEvaluationSettings('2026', {
+    totalWeeks: 4,
+    weights: {
+      meetingAttendance: 10,
+      weeklyReports: 30,
+      finalReport: 10,
+      industryEvaluation: 20,
+      externalViva: 15,
+      internalViva: 15,
+    },
+  });
+  const [asha] = await seedStudents('2026', [{
     uid: '2022300001', name: 'Asha Patil', weekly_report_data: { week1: 'done' }, weekly_reports_completed: 1,
   }]);
-  const [lead] = await getMentorModel(db).create([{ name: 'Lead', email: 'lead@company.com' }]);
-  await getGroupModel(db).create({ name: 'Group 7', students: [asha._id], externalMentor: lead._id });
+  const [lead] = await seedExaminers('2026', 'external', [{ name: 'Lead', email: 'lead@company.com' }]);
+  await seedGroups('2026', { name: 'Group 7', students: [asha._id], externalMentor: lead._id });
 });
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongo) await mongo.stop();
+  await teardownTestDb();
 });
-beforeEach(async () => { await YearSettings.deleteMany({}); });
+beforeEach(async () => {
+  await query("DELETE FROM portal.year_settings WHERE year = '2026'");
+  clearAllCaches();
+});
 
 describe('PUT /api/year-settings/deadlines (office)', () => {
   it('sets, shows and removes due dates', async () => {
@@ -98,7 +103,6 @@ describe('PUT /api/year-settings/deadlines (office)', () => {
 
 describe('deadlines reach students and evaluators', () => {
   it('the progress tracker shows the next due date, and an overdue item needs attention', async () => {
-    // Week 2 already passed and is missing; week 3 is due in the future; week 1 was submitted.
     await setDeadlines({ week1: '2020-01-01', week2: '2020-01-08', week3: '2099-01-15', joiningLetter: '2099-02-01' });
     const res = await as('asha').get('/api/me/progress');
     expect(step(res, 'weeklyReports')).toMatchObject({ status: 'attention', dueAt: '2020-01-08T00:00:00.000Z' });

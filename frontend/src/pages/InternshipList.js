@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
-  getInternships, getCycleDashboard, getEvaluationSettings, getGroups, recordExport,
+  getInternshipsList, getCycleDashboard, getEvaluationSettings, recordExport,
 } from '../api/axios';
 import { isAdmin } from '../auth/session';
 import useApiData from '../hooks/useApiData';
@@ -72,10 +72,9 @@ const exportRows = (rows, groupOf) => {
 };
 
 const InternshipList = () => {
-  const students = useApiData(getInternships);
+  const students = useApiData(getInternshipsList);
   const cycle = useApiData(() => getCycleDashboard({ full: 1 }));
   const settings = useApiData(getEvaluationSettings);
-  const groupList = useApiData(getGroups);
   const [chip, setChip] = useState('all');
   const [search, setSearch] = useState('');
   const [branch, setBranch] = useState('');
@@ -105,10 +104,9 @@ const InternshipList = () => {
   }), [sets]);
 
   const branches = useMemo(() => [...new Set(all.map((s) => s.branch).filter(Boolean))].sort(), [all]);
-  const groupOf = useMemo(() => new Map((groupList.data || [])
-    .flatMap((g) => g.students.map((s) => [s.uid, g.groupName]))), [groupList.data]);
-  const groups = useMemo(() => (groupList.data || []).map((g) => g.groupName)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [groupList.data]);
+  const groupOf = useMemo(() => new Map(all.filter((s) => s.assignedGroupName).map((s) => [s.uid, s.assignedGroupName])), [all]);
+  const groups = useMemo(() => [...new Set(all.map((s) => s.assignedGroupName).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [all]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
