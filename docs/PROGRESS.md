@@ -2,6 +2,22 @@
 
 Newest first. What was built, how it was tested, what broke and how it was fixed.
 
+## 2026-12-20: Complete MongoDB → PostgreSQL (Supabase) migration, performance upgrades & production cutover
+
+**Built:**
+- **PostgreSQL schema & runtime:** Designed and applied `backend/db/postgres/001_portal_schema.sql` (22 operational tables in private schema `portal`, `portal.active_internships` view with `security_invoker = true`, 39 `CHECK` constraints, `pg_trgm` trigram + GIN `target_uids` + partial covering indexes, and `academic_year_isolation` RLS on all 16 year-scoped tables). Added pure-Node migration runner (`backend/db/migrate.js`) and 6 domain repositories (`backend/db/repositories/*`), removing `mongoose`, `mongodb-memory-server`, and 13 Mongoose model files.
+- **4 data-model upgrades:** Typed SQL columns & constraint verification (`validators.js`); zero-drift relational joins for groups & examiners (fixing group-rename and `isAssigned` drift, plus dissolved-group restore notices); true nullable marks (`NULL` = Pending, `0` = real zero across DB, `finalScore.js`, Excel exports, and React UI); safe SQL regex stipend parsing (`"-"` / `"Unpaid"` never crash `/api/analytics/stipends`).
+- **7 performance upgrades:** Consolidated `GET /api/dashboard/overview`, `GET /api/analytics/overview`, and lightweight `GET /api/internships?view=list`; set-based `UNNEST(...)` bulk writes; stripped weekly essay blobs from `cycleStatus.js`; `pg_trgm` + GIN + `COUNT(*) OVER()` pagination; partial covering analytics indexes; 5s instant-invalidation caches on `users`, `year_settings`, and frontend `axios.js`; lean cold-start `pg.Pool` with cloud TLS normalization.
+- **Real data cutover to Supabase:** Created strictly read-only `backend/scripts/export-mongo-snapshot.js` and pure-Node `backend/scripts/import-mongo-backup.js`. Exported `1,911` real production documents (`25` collections across `spit-common`, `2025`, and `2026`) from MongoDB Atlas without modifying Atlas, rehearsed locally on PostgreSQL 18.4, and imported all `1,911` records into live **Supabase** PostgreSQL 17.6 (`0` errors, `0` warnings, `0` Supabase Security Advisor lints). Updated `.github/workflows/ci.yml` (`postgres:16-alpine`), `.github/workflows/backup.yml` (AES-256-GCM PostgreSQL backups), and merged to `main` (`9e62195`) for Render + Vercel deployment.
+
+**Tested:**
+- `node backend/scripts/test-postgres-migration.js --postgres`: **passed**.
+- `npm run schema-validation`: **passed** (`valid: true`, `rlsEnabled: true`).
+- Backend Jest suite: **46 / 46 suites (446 / 446 tests) passed** against real PostgreSQL.
+- Frontend Jest suite: **3 / 3 suites (20 / 20 tests) passed**; `CI=true npm run build` compiled cleanly with zero warnings.
+- Live multi-role HTTP smoke test (`server.js` with `spit_session` cookie + `X-CSRF-Protection`, all 5 roles, explicit `0` vs `NULL` final scores, encrypted `backup.js`/`restore.js` round-trip, and frontend↔backend route audit of all `146` frontend API calls against `137` mounted routes): **all passed**.
+- Live Supabase verification: `GET /api/health` returned `engine: "postgresql", database: "connected"`; `2025` (`409` students, `11` groups) and `2026` (`410` students, `41` groups) verified live.
+
 ## 2026-11-15: Phone changes go to the office; weekly reports only for opened weeks
 
 **Built:** a student's phone change now becomes a correction the office approves (it no longer

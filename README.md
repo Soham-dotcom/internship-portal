@@ -1,137 +1,125 @@
 # SPIT Internship Management & Evaluation Portal
 
-The portal the internship office at Sardar Patel Institute of Technology (SPIT), Mumbai uses
+The portal the internship office at **Sardar Patel Institute of Technology (SPIT), Mumbai** uses
 to run each 8th-semester internship cycle:
 
-1. **Import** the students' internship records from the placement spreadsheet.
-2. **Form evaluation groups** of about 5 students.
+1. **Import** students' internship records from the placement spreadsheet (with preview, diffs, and undo).
+2. **Form evaluation groups** of ~5 students in an ACID transaction.
 3. **Allocate evaluators**: one internal examiner (SPIT faculty) and one external evaluator (industry) per group.
-4. **Mail** each evaluator their group's student list as an Excel attachment.
-5. **Collect marks** from six evaluation spreadsheets and show a weighted final score per student.
-6. **Analyse** placements by company, branch and internship type.
+4. **Mail** each evaluator their group's student roster as an Excel attachment.
+5. **Collect** weekly reports, document links, change requests, and marks across six evaluation components.
+6. **Compute, publish & analyse** authoritative server-calculated final scores, exam-cell Excel sheets, and placement analytics.
 
-Office staff run the portal. Students, internal examiners and external evaluators have
-self-service accounts (their own record or their own groups only):
-see [docs/ROLE_ACCESS_PLAN.md](docs/ROLE_ACCESS_PLAN.md) and the API contract
-[docs/API_ROLES.md](docs/API_ROLES.md).
+All five roles (`admin`, `staff`, `student`, `internal_examiner`, `external_evaluator`) share one portal with strict server-side role isolation: see [docs/ROLE_ACCESS_PLAN.md](docs/ROLE_ACCESS_PLAN.md) and [docs/API_ROLES.md](docs/API_ROLES.md).
 
 ## Tech stack
 
 | Layer | Choice |
 |---|---|
-| Frontend | React 19 (Create React App), React Router, Tailwind CSS, Recharts, axios: hosted on **Vercel** |
-| Backend | Node.js, Express 4, `pg` (PostgreSQL pool + ACID transactions), multer, nodemailer, SheetJS: hosted on **Render** |
-| Database | PostgreSQL (`portal` relational schema with year-scoped composite keys, `pg_trgm` & GIN indexes, and Row-Level Security) |
-| Auth | bcrypt + JWT, account checked on every request (with instant-invalidation short-TTL cache). Office roles `admin` / `staff`; self-service roles `student` / `internal_examiner` / `external_evaluator` |
-| Tests | Jest + supertest against real PostgreSQL |
+| Frontend | React 19 (Create React App), React Router 7, Tailwind CSS 3, Recharts 3, axios (short-TTL read cache + write invalidation), SheetJS `xlsx`: hosted on **Vercel** |
+| Backend | Node.js 22, Express 4, `pg` (`8.23.1`, pooled ACID transactions), multer, nodemailer, SheetJS: hosted on **Render** |
+| Database | **PostgreSQL 17.6 on Supabase** (`portal` relational schema: 22 operational tables, composite `(year, ...)` foreign keys, `pg_trgm` & GIN indexes, `security_invoker` view, and Row-Level Security) |
+| Auth | bcrypt + JWT (`12 h`) in an `httpOnly` cookie (`spit_session`) + `X-CSRF-Protection: 1` header on writes; account re-checked per request via 5s instant-invalidation cache |
+| Tests | Jest + supertest against real PostgreSQL: **46 backend suites (446 tests)** + **3 frontend suites (20 tests)**; PostgreSQL 16 GitHub Actions CI |
+| Backups | Nightly AES-256-GCM encrypted PostgreSQL backup via GitHub Actions (`.github/workflows/backup.yml`), plus pure-Node restore & legacy MongoDB snapshot importer |
 
-Details: [docs/POSTGRESQL_MIGRATION_PLAN.md](docs/POSTGRESQL_MIGRATION_PLAN.md) and [docs/POSTGRESQL_MIGRATION_STATUS.md](docs/POSTGRESQL_MIGRATION_STATUS.md).
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md), and [docs/POSTGRESQL_MIGRATION_STATUS.md](docs/POSTGRESQL_MIGRATION_STATUS.md).
 
-## Data protection & PostgreSQL upgrades at a glance
+## Key security, data-integrity & performance features
 
-- **Roles:** `admin` can do everything. `staff` cannot bulk-delete, change evaluation weights or
-  store mail credentials. Enforced by the server, not just hidden in the UI.
-- **Sessions:** an httpOnly cookie (page scripts can't read it) with a CSRF header on writes;
-  disabling, demoting or logging out takes effect immediately.
-- **Self-service roles** (students, examiners, evaluators) reach `/api/me` and nothing else: one
-  default-deny gate, tested against every office route. Their accounts are bulk-provisioned with
-  one-time temporary passwords that must be changed at first sign-in; "forgot password" sends a
-  single-use, 30-minute email link.
-- **Students' corrections** to internship details go to the office as change requests; an
-  approval never overwrites a value the office changed meanwhile. **Results** reach students only
-  after an admin publishes them, calculated by the server with the office page's exact rules.
-- **True nullable marks (`NULL` vs `0`):** unentered marks are `NULL` ("Pending"), while an explicit
-  `0` is preserved and calculated as a real zero score across all six evaluation components.
-- **Zero-drift relational joins:** group membership (`portal.group_members`) and examiner assignment
-  (`portal.group_examiners`) are the single relational source of truth via `portal.active_internships`,
-  eliminating group-rename and examiner `isAssigned` drift.
-- **Evaluators** see only their own groups and enter only their own marks components, then
-  submit; the office reopens a component if a correction is needed.
-- **Office tools:** cycle dashboard (`/api/dashboard/overview`) with a "needs attention" list,
-  deadlines, notices, and reminders that are sent **only when an admin clicks Send** (background
-  batch, 24-hour skip, daily mail limit).
-- **Rate limits** are per account, not per IP, so hundreds of students on one campus network don't
-  block each other.
-- **Audit log & history:** destructive and sensitive actions are recorded in `portal.audit_logs`
-  with a GIN-indexed `target_uids` array for O(log N) per-student history lookups.
-- **Soft delete:** deleting a student only hides them (`deleted_at`). Admins can restore them from the Recycle Bin.
-- **Safe imports & ACID transactions:** spreadsheet imports use set-based PostgreSQL `UNNEST(...)`
-  bulk queries inside real ACID transactions; previews write nothing, blank cells never erase data,
-  and the last import can be undone.
-- **Locks:** an admin can lock a finished year, or individual marks components. Staff can then
-  only read; an admin can still correct data, but must give a reason, which is recorded.
-- **Database constraints:** PostgreSQL `CHECK` constraints, `CITEXT` uniqueness, composite foreign keys
-  and Row-Level Security (`academic_year_isolation`) enforce data integrity at the storage layer
-  (`npm run schema-validation`).
-- **Backups & Mongo importer:** nightly AES-256-GCM encrypted PostgreSQL backup via GitHub Actions,
-  plus one-command pure-Node MongoDB backup importer (`npm run import-mongo-backup`).
+- **Roles & default-deny gate:** `admin` / `staff` office roles + `student` / `internal_examiner` / `external_evaluator` self-service roles confined to `/api/me/*` by one server-side gate.
+- **Sessions & CSRF:** `httpOnly` `spit_session` cookie (`SameSite=Lax`, `Secure` in production, proxied same-origin via `frontend/vercel.json`) with `X-CSRF-Protection: 1` on writes. Disabling, demoting, or logging out takes effect immediately.
+- **True nullable marks (`NULL` vs `0`):** Unentered marks are `NULL` (`Pending` on result sheets, `finalScore = null`), while an explicit `0` is preserved and calculated as a genuine zero score across all 6 evaluation components.
+- **Zero-drift relational joins:** `portal.group_members` and `portal.group_examiners` are the single source of truth via `portal.active_internships` (`security_invoker = true`), eliminating group-rename and examiner `isAssigned` drift.
+- **Consolidated & lightweight APIs:** Single-request `GET /api/dashboard/overview` and `GET /api/analytics/overview`, lightweight `GET /api/internships?view=list`, and slim `cycleStatus.js` loading without weekly essay blobs.
+- **Set-based `UNNEST(...)` bulk writes & indexed search:** Spreadsheet student imports, marks imports, group creation, and account provisioning run as set-based SQL inside ACID transactions; `pg_trgm` GIN trigram search, `audit_logs.target_uids` GIN array, partial covering analytics indexes, and single-pass `COUNT(*) OVER()` pagination keep queries fast.
+- **Locks, change requests & Recycle Bin:** Year lock and per-component marks locks with audited admin overrides; optimistic conflict-safe student change requests; soft delete (`deleted_at`) with admin Recycle Bin restore.
+- **Database constraints & RLS:** 39 PostgreSQL `CHECK` constraints, `UNIQUE` indexes, composite foreign keys, and `academic_year_isolation` Row-Level Security (`npm run schema-validation`).
 
 ## Project structure
 
 ```
 .
 ├── backend/                 Express API (deployed to Render)
-│   ├── server.js            app setup: security headers, CORS, auth, routes, error handling
-│   ├── db/                  PostgreSQL connection pool, pure-Node migration runner, domain repositories & SQL schema
-│   ├── routes/              one file per API area (internships, upload, groups, mentors, mail, ...)
+│   ├── server.js            app setup: helmet, CORS, cookie/CSRF auth, routes, error handling
+│   ├── db/                  pg.Pool + cloud TLS, pure-Node migrate.js, SQL schema, 6 domain repositories
+│   ├── routes/              20 domain routers (137 mounted endpoints)
 │   ├── models/              role constants (User.js)
 │   ├── middleware/          auth + roles, audit log, locks, rate limits, error handling
-│   ├── utils/               pure, unit-tested logic (import planning, marks rules, AES-256-GCM backups, ...)
-│   ├── scripts/             admin CLI: accounts, backup/restore, Mongo backup importer, new-year setup
-│   └── __tests__/           Jest unit + PostgreSQL integration tests (46 suites)
-├── frontend/                React SPA (deployed to Vercel; vercel.json holds headers + SPA rewrites)
-│   └── src/                 pages/, components/, api/ (axios client + short-TTL cache), auth/ (session)
-├── docs/                    architecture, decisions, PostgreSQL migration plan & status, runbook
-├── .github/workflows/       CI (PostgreSQL 16 service) & nightly encrypted database backup
-└── package.json             backend dependencies + scripts (start, test, db:migrate, backup, ...)
+│   ├── utils/               pure, unit-tested logic (finalScore, marks, cycleStatus, AES-256-GCM backups, ...)
+│   ├── scripts/             admin CLIs: accounts, backup/restore, Mongo snapshot export/import, new-year setup
+│   └── __tests__/           46 Jest unit + PostgreSQL integration test suites (446 tests)
+├── frontend/                React SPA (deployed to Vercel; vercel.json holds headers + /api proxy rewrite)
+│   └── src/                 pages/, pages/office/, pages/me/, components/, api/ (axios + cache), auth/
+├── docs/                    architecture, project overview, decisions, runbook, migration docs, API contract
+├── .github/workflows/       PostgreSQL 16 CI (ci.yml) & nightly encrypted backup (backup.yml)
+└── package.json             backend dependencies + operational & test scripts
 ```
 
 ## Running locally
 
-Prerequisites: Node.js 18+ and PostgreSQL 15+ (`DATABASE_URL` or `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`/`PGPASSWORD`).
+Prerequisites: Node.js 22+ (or 18+) and PostgreSQL 15+ (`DATABASE_URL` in `.env`, or local cluster in `.env.postgres.local`).
 
 ```bash
-npm run install-all                                   # backend (root) + frontend dependencies
-cp backend/.env.example .env                          # then fill in DATABASE_URL, JWT_SECRET, etc.
+npm run install-all                                   # root/backend + frontend dependencies
+cp backend/.env.example .env                          # fill in DATABASE_URL, JWT_SECRET, etc.
 npm run db:migrate                                    # apply portal PostgreSQL schema idempotently
-SEED_PASSWORD="<12+ characters>" npm run seed-user    # first admin account
+SEED_PASSWORD="<12+ characters>" npm run seed-user    # first admin account (if starting empty)
 npm run dev                                           # backend :5000 and frontend :3000
 ```
 
-To import an encrypted or JSON MongoDB backup snapshot into PostgreSQL without touching MongoDB Atlas:
+### Migrating data from a MongoDB Atlas snapshot (read-only on MongoDB)
 
 ```bash
-npm run import-mongo-backup -- path/to/backup.enc --check
-npm run import-mongo-backup -- path/to/backup.enc --apply
+npm run export-mongo-snapshot                                                       # read-only snapshot -> backups/
+npm run import-mongo-backup -- backups/mongo-atlas-readonly-snapshot.json.gz --check
+npm run import-mongo-backup -- backups/mongo-atlas-readonly-snapshot.json.gz --apply
 ```
 
-Key environment variables (`.env` in the repo root):
+## Environment variables
+
+Key variables in root `.env` (and Render Environment for production):
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection string (or `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`) |
-| `PG_POOL_MAX` | Maximum connections in `pg.Pool` (default `10`) |
-| `JWT_SECRET` | Signs login tokens. Long and random. |
-| `MAIL_CREDENTIALS_SECRET` | Encrypts stored sender-mail passwords |
+| `DATABASE_URL` | PostgreSQL connection string (**use Supabase Session Pooler URI on port `5432`** for Render IPv4 compatibility) |
+| `AUTO_MIGRATE_ON_BOOT` | Set `true` on Render to apply future migrations automatically on startup |
+| `PG_POOL_MAX` | Max `pg.Pool` connections (default `10`) |
+| `JWT_SECRET` | Signs session JWTs (long random secret) |
+| `MAIL_CREDENTIALS_SECRET` | Encrypts stored sender SMTP app passwords (AES-256-GCM) |
 | `ACADEMIC_YEARS` | Years offered at login, e.g. `2025,2026` |
-| `FRONTEND_URL` | Allowed CORS origin |
-| `SMTP_*`, `MAIL_FROM` | Fallback mail settings |
+| `FRONTEND_URL` | Allowed CORS origin & password-reset link base URL |
+| `SMTP_*`, `MAIL_FROM` | Fallback system email settings |
+| `ALERT_EMAIL` | Optional admin email for throttled 5xx error alerts |
 
-The frontend reads `REACT_APP_API_URL` (see `frontend/.env.example`).
+GitHub Actions Secrets (for `.github/workflows/backup.yml`): `BACKUP_DATABASE_URL` (Supabase Session Pooler URI) and `BACKUP_PASSPHRASE` (16+ characters).
+
+The frontend reads `REACT_APP_API_URL` (`/api` on Vercel via `frontend/vercel.json`).
 
 ## Testing
 
 ```bash
-npm test                                              # backend: all 46 unit + PostgreSQL integration suites
-npm run test:pg-migration                             # synthetic + live PostgreSQL snapshot migration test
-npm run schema-validation                             # verify PostgreSQL schema, CHECK constraints & RLS
-cd frontend && CI=true npm test -- --watchAll=false   # frontend unit tests
-cd frontend && CI=true npm run build                  # must compile with zero warnings (Vercel uses CI=true)
+npm test                                              # backend: all 46 unit + PostgreSQL integration suites (446 tests)
+node backend/scripts/test-postgres-migration.js --postgres   # synthetic + live PostgreSQL snapshot migration test
+npm run schema-validation                             # verify PostgreSQL CHECK constraints & RLS
+cd frontend && CI=true npm test -- --watchAll=false   # frontend unit tests (20 tests)
+cd frontend && CI=true npm run build                  # strict production build (zero warnings)
 ```
 
-## Operations
+> **Test DB safety:** `npm test` automatically refuses to truncate or reset any database whose name does not end with `_test`, protecting production `DATABASE_URL` in `.env`.
 
-Backups, restores, creating and disabling accounts, and what to do if an account is
-compromised: [docs/RUNBOOK.md](docs/RUNBOOK.md).
+## Operations & project docs
 
-> **Never commit student data.** Spreadsheets (`*.csv`, `*.xlsx`) and `backups/` are git-ignored on purpose.
+> **Never commit student data.** Spreadsheets (`*.csv`, `*.xlsx`), `.env*`, and `backups/` are git-ignored.
+
+| File | What it answers |
+|---|---|
+| [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md) | Whole project on one page: stack, roles, features, upgrades, code map |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System diagram, 22-table PostgreSQL schema, flows, and security model |
+| [docs/POSTGRESQL_MIGRATION_PLAN.md](docs/POSTGRESQL_MIGRATION_PLAN.md) | Full relational schema design and performance upgrade specification |
+| [docs/POSTGRESQL_MIGRATION_STATUS.md](docs/POSTGRESQL_MIGRATION_STATUS.md) | Completed migration & live Supabase cutover verification report |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Render/Vercel/Supabase setup, backups, restores, accounts, locks, incidents |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Architectural decisions with alternatives and trade-offs |
+| [docs/PROGRESS.md](docs/PROGRESS.md) | Dated build, migration, and verification log |
+| [docs/ROLE_ACCESS_PLAN.md](docs/ROLE_ACCESS_PLAN.md) | Self-service role-access plan and completion checklist |
+| [docs/API_ROLES.md](docs/API_ROLES.md) | API contract for student, evaluator, and office endpoints |

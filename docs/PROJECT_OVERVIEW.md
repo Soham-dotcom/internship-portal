@@ -1,154 +1,116 @@
-# Project overview: SPIT Internship Portal
+# Project Overview — SPIT Internship Portal
 
-_One-file summary of the whole project. Last updated 2026-11-07 (branch `feature/role-access`, 85 commits)._
-_The detail lives in the other docs; this file points to them._
+_One-file summary of the entire project. Last updated 2026-12-20 (branch `main`, deployed on Render + Vercel + Supabase PostgreSQL)._
 
-## 1. What it is
+## 1. What It Is
 
-A web portal the internship office at **Sardar Patel Institute of Technology (SPIT), Mumbai** uses to run the
-8th-semester internship cycle for one academic year:
+A full-stack web portal built for the internship office at **Sardar Patel Institute of Technology (SPIT), Mumbai** to manage every 8th-semester internship cycle across academic years (`2025`, `2026`, ...):
 
-1. Import the placement/internship spreadsheet (one row per student).
-2. Put students into evaluation groups of about 5.
-3. Give each group an **internal** examiner (SPIT faculty) and an **external** evaluator (industry).
-4. Email each examiner their group's roster and the evaluation link.
-5. Collect weekly reports, documents and marks.
-6. Compute a weighted final score, publish results, and show analytics.
+1. **Import** the placement/internship spreadsheet (one row per student) with dry-run preview, field-level diffs, and one-click undo.
+2. **Form evaluation groups** of ~5 students in an ACID transaction.
+3. **Allocate evaluators**: one **internal** examiner (SPIT faculty) and one **external** evaluator (industry mentor) per group.
+4. **Email** each evaluator their group's Excel roster and evaluation link using encrypted SMTP credentials.
+5. **Collect** weekly reports, document links, change requests, and marks across six evaluation components.
+6. **Compute & publish** authoritative server-calculated final scores, exam-cell Excel result sheets, and company/branch analytics.
 
-It started as an office-only tool (2 staff accounts). On `feature/role-access`, students and examiners get
-their own logins with self-service pages.
+All five roles (`admin`, `staff`, `student`, `internal_examiner`, `external_evaluator`) use the same portal with strict server-side role isolation.
 
-## 2. Tech stack
+---
+
+## 2. Tech Stack
 
 | Layer | Choice |
 |---|---|
-| Frontend | React 19 (Create React App), React Router 7, Tailwind 3, Recharts 3, axios, SheetJS `xlsx`. Hosted on **Vercel** |
-| Backend | Node 22, Express 4, Mongoose 7, multer (in-memory uploads), nodemailer 10, SheetJS. Hosted on **Render** (free tier, cold starts) |
-| Database | MongoDB Atlas, **one database per academic year** (`spit-internships-<year>`) plus `spit-common` for users, sender emails and audit logs |
-| Auth | bcrypt + JWT (12 h) in an httpOnly cookie `spit_session`, CSRF header on writes, account re-read on every request |
-| Tests | Jest + supertest + mongodb-memory-server: **436 backend tests**; **20 frontend tests**; GitHub Actions CI on Node 22 |
-| Backups | Nightly encrypted dump (AES-256-GCM) by GitHub Actions, 30-day retention, with a separate restore script |
+| Frontend | React 19 (Create React App), React Router 7, Tailwind CSS 3, Recharts 3, axios (with 5s short-TTL read cache + write invalidation), SheetJS `xlsx` (`0.20.3`). Hosted on **Vercel** |
+| Backend | Node.js 22, Express 4, `pg` (`8.23.1`, pooled ACID transactions), multer (in-memory uploads), nodemailer 10, SheetJS `xlsx`. Hosted on **Render** |
+| Database | **PostgreSQL 17.6 on Supabase** (connected via IPv4 Session Pooler `DATABASE_URL`). Private `portal` schema with 22 operational tables, composite `(year, ...)` foreign keys, `pg_trgm` + GIN indexes, and Row-Level Security (`academic_year_isolation`) |
+| Auth | bcrypt + JWT (12 h) in an `httpOnly` cookie (`spit_session`) + `X-CSRF-Protection: 1` header on writes; account re-checked on every request (5s cache with instant write invalidation) |
+| Tests | Jest + supertest against real PostgreSQL: **46 backend suites (446 tests)** + **3 frontend suites (20 tests)** + PostgreSQL 16 CI workflow (`.github/workflows/ci.yml`) |
+| Backups | Nightly AES-256-GCM encrypted PostgreSQL dump via GitHub Actions (`.github/workflows/backup.yml`), 30-day artifact retention, plus pure-Node restore & legacy MongoDB snapshot importer |
 
-## 3. Roles
+---
 
-| Role | Who | Can do |
+## 3. Roles & Access Control
+
+| Role | Who | Capabilities |
 |---|---|---|
-| `admin` | Office lead | Everything, plus users, locks, audit log, recycle bin, weights, reminders, sender emails, publishing results |
-| `staff` | Office staff | Day-to-day office work |
-| `student` | Each student | Own record, weekly reports, documents, results (after publishing) |
-| `internal_examiner` | SPIT faculty | Own groups only; enters the internal viva |
-| `external_evaluator` | Industry mentor | Own groups only; enters industry marks + external viva |
+| `admin` | Office lead | Full office access + user management, locks & overrides, audit log, Recycle Bin restore/permanent delete, evaluation weights, reminders, sender emails, publishing results |
+| `staff` | Office staff | Day-to-day office operations (imports, students, groups, mentors, change requests, document reviews, notices, draft result sheet) |
+| `student` | Enrolled student | Own internship record, weekly reports (for admin-opened weeks), 4-document checklist, change requests, notices, progress tracker, and published results |
+| `internal_examiner` | SPIT faculty | Own assigned groups only; downloads group Excel roster; enters & submits internal viva marks (`/40`) |
+| `external_evaluator` | Industry mentor | Own assigned groups only; downloads group Excel roster; enters & submits industry marks (`/100`) + external viva marks (`/40`) |
 
-One gate (`restrictSelfService`) keeps the three self-service roles inside `/api/me`; a test loops over every
-office router for each of those roles. `/api/me` never takes another person's id: the caller's record is found
-from their own account link.
+One default-deny middleware gate (`restrictSelfService` in `backend/routes/index.js`) confines `student`, `internal_examiner`, and `external_evaluator` strictly to `/api/me/*` — verified by an integration test that probes every office route for every self-service role.
 
-## 4. Features
+---
+
+## 4. Core Features
 
 ### Office
-- **Dashboard**: number cards, cycle status in 6 stages, a "needs attention" list, charts (weekly reports
-  trend, branch donut, top companies). Shares one calculation (`utils/cycleStatus.js`) with reminders.
-- **Import a sheet**: preview first (new / changed with field diffs / unchanged / in recycle bin / errors),
-  then apply in one transaction. Add-only by default, blank cells never erase data, **undo the last import**.
-- **Students list**: search, filters, edit a record, history from the audit log.
-- **Soft delete**: deleted students go to an admin-only Recycle Bin (restore or permanent delete), hidden from
-  every query by a model middleware.
-- **Make groups**: Fisher–Yates shuffle into N groups, all in one transaction. Assign examiners randomly or
-  by hand; a mentor already used elsewhere gets a 409.
-- **Mail examiners**: Excel roster built in memory, sent from a chosen sender whose app password is stored
-  AES-256-GCM encrypted.
-- **Marks**: six components (meeting attendance, weekly reports, final report, industry marks /100, external
-  viva /40, internal viva /40). Marks imports are all-or-nothing. A single edit goes through
-  `PUT /internships/:id/marks` with before → after audit. Weights must add up to 100% and are saved only by an admin.
-- **Final score** computed on the server (`utils/finalScore.js`), proven equal to the old page on 1,000
-  generated students. Rule: an external mark of 0 means "not entered".
-- **Result sheet**: draft until an admin publishes; students get `RESULTS_NOT_PUBLISHED` until then.
-- **Corrections** (change requests): students ask, office approves; applied only if the record still holds the old value.
-- **Documents to review**: verify or send back with a note, checked against the exact link the office opened.
-- **Deadlines, notices, reminders**: reminders go out only when an admin clicks Send, in the background, with
-  a 24-hour skip and a daily limit.
-- **Locks**: year lock (read-only year) and per-component marks locks; admins can override with a reason.
-  The same page opens or closes each week for students' weekly reports.
-- **Users**: provision accounts in bulk (one-time temporary passwords as CSV), reset passwords, filter by role.
-- **Audit log** of every important action (PII-free details). **Analytics** by company and branch.
+- **Consolidated Dashboard** (`GET /api/dashboard/overview`): Single-request summary cards, 6-stage cycle tracker, "needs attention" queue, and analytics charts. Shares one slim calculation (`utils/cycleStatus.js`) with reminders.
+- **Spreadsheet Import** (`POST /api/upload/import`): Preview first (`dryRun: true` — new / changed with field diffs / unchanged / in Recycle Bin / errors), then set-based PostgreSQL `UNNEST(...)` bulk apply in one ACID transaction. Add-only by default; blank cells never erase existing data; **undo the most recent import**.
+- **Students & Soft Delete**: Lightweight paginated/searchable list (`GET /api/internships?view=list`) with `pg_trgm` trigram search, per-student audit history (`GET /api/internships/:id/history` via GIN-indexed `target_uids`), and soft delete (`deleted_at`) into an admin-only Recycle Bin with dissolved-group detection on restore.
+- **Groups & Zero-Drift Examiner Allocation**: Fisher–Yates group generation, unassign, and clear-all in ACID transactions. Group membership (`portal.group_members`) and examiner assignments (`portal.group_examiners`) are the single relational source of truth via `portal.active_internships` — eliminating group-rename and `isAssigned` drift permanently.
+- **Mailing Examiners**: Generates group Excel rosters in memory and emails them via nodemailer using AES-256-GCM encrypted sender SMTP credentials.
+- **Marks & True Nullable Grading**: Six components (meeting attendance `0/1`, weekly reports, final report `0/1`, industry marks `/100`, external viva `/40`, internal viva `/40`). `NULL` explicitly means **Pending / not entered** (`finalScore = null`), while `0` is preserved and calculated as a **real zero score** on the server (`utils/finalScore.js`).
+- **Result Sheet & Publication**: Branch-filtered view and multi-sheet `.xlsx` export for the exam cell (`-draft` until published by an admin).
+- **Corrections & Document Review**: Students submit change requests (atomic conflict detection on approval so office edits are never overwritten) and document links (verified against the exact link opened by staff).
+- **Deadlines, Notices, Reminders & Locks**: Per-week/document/marks deadlines; audience-targeted notices (usable even on locked years); admin-triggered background reminder batches (24-hour skip + daily cap); year lock and per-component marks locks with audited admin reason overrides.
+- **Users & Bulk Provisioning**: Office user management + set-based bulk self-service account provisioning with one-time CSV temporary passwords and forced first-login password change.
+- **Analytics** (`GET /api/analytics/overview`, `/api/analytics/stipends`): Top companies, branch breakdown, tech vs non-tech distribution, mentor loads, and safe SQL regex stipend parsing that never crashes on `"-"` or `"Unpaid"`.
 
-### Student
-Home with the next step (overdue first) and a step tracker; weekly report submit/edit (only for weeks an admin has opened); document links;
-results with a score ring and breakdown; examiner info; notices; update own details (every change, the phone
-included, goes to the office for approval).
+### Student & Evaluator Self-Service
+- **Student**: Next-step progress tracker, open-week weekly report editor, 4-document link checklist, change-request form, examiner contact card, notices, and published score breakdown.
+- **Evaluator**: Assigned groups, Excel roster download, per-component marks entry with explicit `NULL` vs `0` support, and per-group "Submit marks" freeze (reopenable per component by the office).
 
-### Evaluator
-"My groups": enter marks per student (Saved / Not saved status), submit a group (then locked until the office
-reopens it), download the roster as Excel, see notices and the marks deadline.
+---
 
-## 5. Security
+## 5. PostgreSQL Upgrades (December 2026)
 
-- httpOnly session cookie (SameSite=Lax, Secure in production, Path=/api, 12 h). No token in localStorage.
-- CSRF: cookie-authenticated writes need the `X-CSRF-Protection: 1` header. Bearer tokens still work for scripts and tests.
-- Vercel rewrites `/api` to Render, so the browser sees one origin. `TRUST_PROXY_HOPS` sets Express's trust proxy.
-- Every request re-reads the account: a disabled account, a changed role or a bumped `tokenVersion` (logout,
-  password change) gets 401.
-- Lockout after 8 failed sign-ins for 15 minutes; rate limits keyed by account, not campus IP.
-- Passwords: 12–128 characters, bcrypt, NIST 800-63B guessable-password check (digits only, repeats, keyboard
-  runs, common words, own name). Temporary passwords must be changed first.
-- Forgot password: same response for every request; a 30-minute single-use token stored only as SHA-256.
-- Helmet headers, CORS allow-list, body size limits, server-side validation, MongoDB `$jsonSchema` rules (ready, not yet applied).
-- Error alert emails from the server: 15-minute throttle, at most 20 a day, masked paths.
-- No personal data in server logs; every export audited; student data removed from git history.
+### 4 Structural Data-Model Upgrades
+1. **Typed SQL Columns & Constraints**: 39 `CHECK` constraints, `portal.object_id` domain, `UNIQUE (year, uid)`, and strict allowlists.
+2. **Zero-Drift Relational Joins**: `portal.active_internships` derives `assigned_group` and `assigned_group_name` live via `JOIN`s, eliminating group-rename and examiner `isAssigned` drift.
+3. **True Nullable Marks (`NULL` vs `0`)**: Distinguished pending (`NULL`) from genuine zero (`0`) across database, server score calculation, Excel result sheets, and React UI.
+4. **Safe SQL Stipend Parsing**: Cleans currency symbols/commas and validates numeric syntax in SQL before casting.
 
-## 6. Request pipeline
+### 7 Full-Stack Performance Upgrades
+1. Consolidated `GET /api/dashboard/overview`, `GET /api/analytics/overview`, and lightweight `GET /api/internships?view=list`.
+2. Set-based PostgreSQL `UNNEST(...)` bulk writes for imports, marks uploads, group creation, and account provisioning.
+3. Stripped multi-megabyte weekly essay blobs from `utils/cycleStatus.js` (loads integer week numbers only).
+4. `pg_trgm` GIN trigram search + `portal.audit_logs.target_uids` GIN array index + single-pass `COUNT(*) OVER()` pagination.
+5. Partial covering indexes (`WHERE deleted_at IS NULL`) for active-student analytics.
+6. 5s short-TTL server (`users`, `year_settings`) and client (`axios.js`) caches with immediate write invalidation.
+7. Lean cold-start `pg.Pool` (`max: 10`, `keepAlive: true`, 15s cloud wake timeout) with zero Mongoose model compilation overhead.
 
-`helmet → CORS → body limits → apiLimiter → DB-ready check → authRequired → requirePasswordChanged →
-requireYearAccess → restrictSelfService → enforceYearLock → routers` (see `backend/routes/index.js`).
+---
 
-## 7. Code map
+## 6. Request Pipeline
 
-- `backend/routes/`: auth, me (self-service), internships, upload, groups, mentors, mentor-edit, send-mail,
-  mail-draft, sender-emails, evaluation-settings, year-settings, results, change-requests, documents,
-  notices, dashboard, reminders, analytics, users, audit-logs.
-- `backend/models/`: Internship, Group, Mentor, InternalMentor, User, YearSettings, EvaluationSettings,
-  ChangeRequest, ImportBatch, MailDraft, Notice, ReminderBatch, SenderEmail, AuditLog.
-- `backend/utils/`: pure logic, unit-tested (finalScore, marks, cycleStatus, password, sessionCookie,
-  provisioning, studentImport, marksImport, evaluatorScope, reminders, errorAlerts, backup, crypto, …).
-- `frontend/src/pages/`: office pages; `pages/office/` (cycle, reminders, notices, change requests,
-  document review, result sheet, deadlines); `pages/me/` (student and evaluator pages).
-- `frontend/src/components/Layout.js`: navy sidebar for the office, top bar with tabs for students and evaluators.
+`helmet → CORS → body limits → apiLimiter → DB-ready check → authRequired → requirePasswordChanged → requireYearAccess → restrictSelfService → enforceYearLock → routers → errorHandler` (see `backend/server.js` and `backend/routes/index.js`).
 
-## 8. UI: "SPIT Navy" design (approved 2026-11-02)
+---
 
-Navy #0B1B3F, accent blue #2563EB, orange for "needs attention", page #F5F7FB, Plus Jakarta Sans, 14px card radius.
-Design artboards: https://claude.ai/artifact/6nJhgrDEUyo1na8DDXaMy6
+## 7. Code Map
 
-All the main pages are rebuilt from the design, in 14 slices (`85a9331` … `28cb42b`): the shell and sign-in, the
-dashboard, every student and evaluator page, Students, Import a sheet, Make groups, Groups & examiners, Analytics,
-Marks & evaluation, Result sheet, Corrections, Documents to review, Mail & reminders, Users, Locks and Audit log.
-Smaller tool pages (examiner directory, weekly report viewer, import marks, edit a record, student picker, recycle bin,
-deadlines, notices, cycle status) use the restyled shared classes, so they match, but keep their simpler layout.
+- `backend/db/`: `connection.js` (pool, transactions, cloud TLS, caches), `migrate.js` (pure-Node migration runner), `validators.js` (constraint & RLS verification), `postgres/001_portal_schema.sql`, `postgres/importMongoSnapshot.js`, and `repositories/` (`usersRepo`, `internshipsRepo`, `groupsRepo`, `settingsRepo`, `reviewsAndCommsRepo`, `auditRepo`).
+- `backend/routes/`: 20 domain routers mounted via `routes/index.js`.
+- `backend/utils/`: pure, unit-tested business logic (`finalScore`, `marks`, `cycleStatus`, `password`, `sessionCookie`, `provisioning`, `studentImport`, `marksImport`, `evaluatorScope`, `reminders`, `errorAlerts`, `backup`, `crypto`).
+- `backend/scripts/`: operational CLIs (`seed-user`, `manage-users`, `set-password`, `init-year`, `backup`, `restore`, `schema-validation`, `export-mongo-snapshot`, `import-mongo-backup`, `test-postgres-migration`).
+- `frontend/src/`: React SPA styled in "SPIT Navy" (`#0B1B3F` / `#2563EB` / `#F5F7FB`), with `api/axios.js`, `auth/session.js`, `components/Layout.js`, office pages (`pages/`, `pages/office/`), and self-service pages (`pages/me/`).
 
-## 9. Status and open items
+---
 
-**Built and tested:** phases 1–4 of role access (accounts, students, evaluators, office tools), phase 5 part 1
-(cookie sessions, password check, dependency patches, error alerts), the full UI rebuild (14 slices).
+## 8. Documentation Index
 
-**Nothing is pushed yet.** Deploying the cookie change needs `REACT_APP_API_URL=/api` on Vercel and
-`NODE_ENV=production` on Render in the same release.
-
-**Waiting on the project owner:**
-- Staging environment; measure the client IP behind Vercel; UptimeRobot.
-- Privacy notice (needs SPIT's retention period and policy).
-- Render build folder (so the root `package.json` can go); internal viva "Pending" decision.
-- Make the repo private and ask GitHub to purge old history; add backup secrets.
-- Approve applying the database validation rules; a second staff login; rotate the admin password; a dedicated office Gmail.
-
-## 10. Where to read more
-
-| Doc | What's in it |
+| Document | Contents |
 |---|---|
-| `README.md` | How to run and test |
-| `docs/ARCHITECTURE.md` | Components, data model, flows, diagram |
-| `docs/DECISIONS.md` | Every decision with alternatives and trade-offs |
-| `docs/PROGRESS.md` | Dated build log, bugs and fixes |
-| `docs/INTERVIEW_PREP.md` | Likely interview questions with answers |
-| `docs/API_ROLES.md` | API contract per role (incl. the cookie contract) |
-| `docs/RUNBOOK.md` | Deploy, backup/restore, operations |
-| `docs/ROLE_ACCESS_PLAN.md` | Role-access plan and ticks |
+| `README.md` | Quickstart, environment variables, testing, and deployment commands |
+| `docs/ARCHITECTURE.md` | System diagram, 22-table PostgreSQL schema, flows, and security model |
+| `docs/POSTGRESQL_MIGRATION_PLAN.md` | Full schema design, Mongo → Postgres mapping, and upgrade specification |
+| `docs/POSTGRESQL_MIGRATION_STATUS.md` | Completed migration & live Supabase cutover verification report |
+| `docs/DECISIONS.md` | Architectural decisions with alternatives and trade-offs |
+| `docs/RUNBOOK.md` | Operational guide: Render/Vercel/Supabase setup, backups, restores, accounts, locks |
+| `docs/PROGRESS.md` | Chronological build, migration, and verification log |
+| `docs/API_ROLES.md` | Role-by-role API contract (including cookie & CSRF contract) |
+| `docs/ROLE_ACCESS_PLAN.md` | Self-service role-access specification and completion checklist |
+| `docs/INTERVIEW_PREP.md` | Technical Q&A covering architecture, security, and the PostgreSQL migration |

@@ -5,6 +5,25 @@ Newest first.
 
 ---
 
+## 2026-12-20: Complete migration from MongoDB/Mongoose to PostgreSQL (Supabase) with 4 data-model & 7 performance upgrades
+
+**What.** Replaced Mongoose and MongoDB Atlas completely with `pg` (`8.23.1`) targeting **PostgreSQL 17.6 on Supabase** (schema `portal`, 22 operational tables, composite `(year, ...)` primary/foreign keys, 39 `CHECK` constraints, `portal.active_internships` `security_invoker = true` view, and `academic_year_isolation` Row-Level Security on all 16 year-scoped tables). Migrated all **1,911 real production documents** (`2025` + `2026`) via a strictly read-only MongoDB snapshot (`export-mongo-snapshot.js` → `import-mongo-backup.js`) while leaving MongoDB Atlas untouched.
+
+**Why.**
+1. **Relational integrity:** Students, evaluation groups, examiners, weekly reports, documents, and change requests are inherently relational. Denormalized group names and `Mentor.isAssigned` flags drifted in MongoDB; in PostgreSQL `portal.group_members` and `portal.group_examiners` are the single source of truth via live `JOIN`s.
+2. **True nullable marks (`NULL` vs `0`):** MongoDB defaulted marks to `0`, making "not entered yet" and "awarded zero" indistinguishable. PostgreSQL stores unentered marks as `NULL` (`Pending`) and explicit `0` as a genuine score.
+3. **Performance on free-tier hosting:** Replaced per-row loops with set-based `UNNEST(...)` bulk writes, consolidated dashboard/analytics waterfalls into `/api/dashboard/overview` and `/api/analytics/overview`, added `pg_trgm` trigram search + GIN `audit_logs.target_uids` + partial covering analytics indexes, stripped weekly essay blobs from `cycleStatus.js`, and added 5s instant-invalidation caches for `users` and `year_settings`.
+4. **Render IPv4 compatibility:** Render web services are IPv4-only while Supabase's direct host is IPv6-only, so Render and GitHub Actions connect through Supabase's IPv4 **Session pooler** (`port 5432`), with `db/connection.js` normalizing cloud TLS options cleanly and using a 15s connection timeout for serverless cold wakes.
+
+**Alternatives rejected.**
+- *Dual-DB `DB_ENGINE` runtime switch:* Doubles maintenance surface and test complexity; keeping MongoDB Atlas untouched as an external rollback source is safer and cleaner.
+- *Database-per-year in PostgreSQL:* Separate connection pools per year exhaust free-tier connection limits; composite `(year, ...)` keys + Row-Level Security provide strong tenant isolation over one shared `pg.Pool`.
+- *Requiring `psql` CLI for migrations/imports:* Fragile across Windows/Render/CI environments; pure-Node `pg` (`migrate.js`, `import-mongo-backup.js`, `backup.js`, `restore.js`) works everywhere with zero external binaries.
+
+**Trade-offs.** Every integration test now runs against a real PostgreSQL instance (local disposable cluster or CI `postgres:16-alpine` service) instead of `mongodb-memory-server`. Added an explicit safety guard in `migrate.js` and `postgresTestDb.js` so tests refuse to truncate or reset any database whose name does not end with `_test`.
+
+---
+
 ## 2026-11-15: Phone changes need office approval; weekly reports only for weeks an admin opens
 
 **What.** (1) A student's new phone number now goes to the office's Corrections queue like every
